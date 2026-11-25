@@ -19,7 +19,7 @@ import { meshMoments } from './mass.js';
 import { safeName } from './mesh-export.js';
 import { GEN_SESSION_MAX, packGenerated, unpackGenerated, genDefaultTol } from './gen-session.js';
 
-const VERSION = '0.2.0-alpha.6', $ = s => document.querySelector(s);
+const VERSION = '0.2.0-alpha.7', $ = s => document.querySelector(s);
 // Without WebGL (blocked, no GPU and no software fallback) everything but the 3-D view still works.
 let view; try { view = createView($('#view')); } catch (e) {
   view = new Proxy({}, { get: () => () => null }); queueMicrotask(() => card('err', `<b>3-D view unavailable</b>: WebGL could not start (${esc(e.message)}). Mass properties, balancing and export still work; enable hardware acceleration in the browser settings for the view.`));
@@ -454,7 +454,7 @@ function hubMeshSync() {
 function runHubMesh(uid) {
   const H = st.bodies.find(b => b.uid === uid); if (!H || hjob || busy || st.bal.hubMesh === 'fast' || roleOf(H) !== 'hub' || H.fine) return;
   const w = new Worker(new URL('./hub-worker.js', import.meta.url), { type: 'module' }), t0 = performance.now(); let stage = 'starting', done = false;
-  const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); const q = hjob?.thenGen; hjob = null; $('#hjob').hidden = true; if (q) { dropQueuedGen(); setTimeout(runGen, 0); } };
+  const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); const q = hjob?.thenGen; hjob = null; $('#hjob').hidden = true; if (q) setTimeout(() => { dropQueuedGen(); runGen(); }, 0); };
   const fail = m => { const b = st.bodies.find(x => x.uid === uid); if (b) b.fineState = m; finish(); update(); };
   const tick = setInterval(() => { const s = (performance.now() - t0) / 1000; $('#hjobmsg').textContent = `${H.name}: ${stage}… ${s.toFixed(0)} s`; if (s > HUB_TIMEOUT_S) fail(`fine hub mesh timed out after ${HUB_TIMEOUT_S} s — using the import mesh; choose Fast for this file`); }, 250);
   hjob = { uid, cancel: why => { if (why === 'superseded') { finish(); return; } fail('fine hub mesh cancelled — using the import mesh (Re-mesh hub finely to retry)'); } };
@@ -527,7 +527,7 @@ function verdictHtml(v, R, U, limit, id, contain = '', u = null) {
   // uncertainty fits, the leftover |R| is just larger than tol − U, so reduce the leftover (a finer mesh would not help).
   if (v === 'unresolved') {
     const loose = `a looser tolerance (≥ ${fmt(R + U, 4)} g·mm)`, fix = U >= limit
-      ? (u?.hubFloor ? `The uncertainty alone is not below the tolerance, and it is set by the CAD-tolerance floor: use a CAD file with a tighter modelling tolerance or ${loose}.` : `The uncertainty alone is not below the tolerance: lower it (finer mesh, accurate mass props, a CAD file with a tighter modelling tolerance) or use ${loose}.`)
+      ? (u?.hubFloor ? `The uncertainty alone is not below the tolerance: use ${loose}.` : `The uncertainty alone is not below the tolerance: lower it (finer mesh, accurate mass props, a CAD file with a tighter modelling tolerance) or use ${loose}.`)
       : `The uncertainty fits inside the tolerance; the leftover ${fmt(R, 5)} g·mm is larger than tol − U = ${fmt(limit - U, 4)} g·mm. Reduce the leftover (regenerate, e.g. with smaller cells) or use ${loose}.`;
     return `<span class="verdict unres" id="${id}">CAN'T RESOLVE</span> Can't resolve: ${ru} exceeds tolerance resolution (tol ${fmt(limit, 4)} g·mm). ${fix}${U >= limit ? floorNote(u) : ''}`;
   }

@@ -63,7 +63,7 @@ test('momentUnc: the perpendicular part of the tessellation CG change counts (L2
   assert.ok(p.floorSets && Math.abs(p.mesh - (239 * 0.25e-3 + 39.5 * 1e-5)) < 1e-9 && Math.abs(p.total - (239 * 0.02 + 39.5 * 1e-3)) < 1e-9, JSON.stringify(p));
   assert.equal(p.floor, p.total);
   const big = cadFloor({ dV: 0.01, dc: 0.5, dcv: [[0.5, 0, 0]] }, 0.1), q = momentUncParts(10, 5, big, [0, 0, 1]);
-  assert.ok(!q.floorSets && Math.abs(q.total - (10 * 0.5 + 5 * 0.01)) < 1e-12, 'mesh ± above the floor sets U');
+  assert.ok(!q.floorSets && Math.abs(q.total - (10 * 1.5 + 5 * 0.01)) < 1e-12, 'mesh ± (⊥ shift ×3, L23) above the floor sets U');
   assert.equal(cadFloor({ dV: 1, dc: 1 }, 1e-7).cad, undefined, 'tiny file tolerance: no floor');
 });
 

@@ -19,7 +19,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
     const clickAt = async (body, pts) => { for (const q of pts) { const r = await p.evaluate(([body, q]) => { const [x, y] = rab.view.project(q), h = rab.view.pick(x, y); return h && rab.st.bodies[h.body].name === body ? { x, y } : null; }, [body, q]); if (r) { await p.mouse.click(r.x, r.y); return true; } } return false; };
     try {
       await p.goto(url); await load(FIX);
-      check('version 0.2.0-alpha.6 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.6');
+      check('version 0.2.0-alpha.7 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.7');
       check('generator asks for a Hub and a Boundary first', /set one Hub and one Boundary/.test(await p.textContent('#gendef')));
       await role('hub', 'hub'); await role('boundary', 'boundary'); await role('scroll', 'ignore'); await role('pin', 'ignore');
       await commit('#pine', 6); await commit('#pinang', 90); await p.selectOption('#load', 'b' + await idx('scroll'));
@@ -60,7 +60,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       const sess = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
       check('session stores the generated mesh (not as a body)', sess.generated?.mesh?.pos && !sess.bodies.some(b => /Generated/.test(b.name)) && sess.balance.band.mode === 'auto');
       const f1 = path.join(os.tmpdir(), 'rab-021-session.json'); fs.writeFileSync(f1, JSON.stringify(sess));
-      await p.reload(); await load(FIX); await load(f1); const g2 = await G();
+      await p.reload(); await load(FIX); await load(f1); await p.waitForFunction(() => rab.st.bodies.some(b => b.generated), null, { timeout: 30000 }).catch(() => { }); const g2 = await G(); // Firefox: the piece can land a moment after 'Session loaded'
       check('session restore brings the piece back (same mass, not stale)', g2.has && Math.abs(g2.mass - g.mass) < 1e-9 && !(await p.$('#genstale')), `${g2.mass} vs ${g.mass}`);
       // ---- stale + remove ----
       await p.selectOption('#load', 'none');

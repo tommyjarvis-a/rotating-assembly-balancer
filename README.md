@@ -286,7 +286,7 @@ kept as is: it is a valid bound for U (|perpendicular CG error| ≤ the 3-D erro
 measured CAD-gap error showed it entirely perpendicular to the axis; it is conservative because it models a rigid
 shift of the whole body (scales with mass), where the measured gap errors were small misplaced volumes.
 
-## Limitations (0.2.0-alpha.6)
+## Limitations (0.2.0-alpha.7)
 
 - The generator is static only (one correction plane); the solver API (`correctionTarget` in `src/statics.js`) takes
   a list of correction planes for two-plane later. The orbiting
