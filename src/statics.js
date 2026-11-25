@@ -95,10 +95,14 @@ export const CHECK = { matched: 0.02, angleDeg: 5 }; // |ratio − 1| below this
 // tessellation CG-change vector (unc.dcv / unc.mesh.dcv), only its component perpendicular to w counts (an axial CG
 // error does not change U); the CAD-tolerance floor (unc.cadDc, cadDV) stays isotropic and is applied as a floor.
 const perp = (v, w) => { const d = v[0] * w[0] + v[1] * w[1] + v[2] * w[2]; return Math.hypot(v[0] - d * w[0], v[1] - d * w[1], v[2] - d * w[2]); };
+export const MESH_UNC = { perpK: 3, isoK: 0.25 };
 export function momentUncParts(m, Umag, unc, w = null) {
   if (!unc) return { total: 0, mesh: 0, floor: 0, floorSets: false };
   const ms = unc.mesh || unc, wn = w && Math.hypot(...w) > 0 ? w.map(x => x / Math.hypot(...w)) : null;
-  const dcM = wn && Array.isArray(ms.dcv) && ms.dcv.length ? Math.max(...ms.dcv.map(v => perp(v, wn))) : (ms.dc || 0);
+  // L23 (0.2.0-alpha.7): the ⊥-axis part of the Richardson/coarse-fine centroid shift underestimates the real ⊥ error on
+  // a near-axisymmetric body (refinement moves the centroid mostly along the axis, while the real ⊥ error comes from the
+  // few asymmetric features). The ⊥ term is therefore max(MESH_UNC.perpK · ⊥ shift, MESH_UNC.isoK · |3-D shift|).
+  const dcM = wn && Array.isArray(ms.dcv) && ms.dcv.length ? Math.max(MESH_UNC.perpK * Math.max(...ms.dcv.map(v => perp(v, wn))), MESH_UNC.isoK * (ms.dc || 0)) : (ms.dc || 0);
   const mesh = Math.abs(m) * dcM + Math.abs(Umag) * (ms.dV || 0);
   if (!(unc.cadDc > 0 || unc.cadDV > 0)) return { total: mesh, mesh, floor: 0, floorSets: false };
   const total = Math.abs(m) * Math.max(dcM, unc.cadDc || 0) + Math.abs(Umag) * Math.max(ms.dV || 0, unc.cadDV || 0), floor = Math.abs(m) * (unc.cadDc || 0) + Math.abs(Umag) * (unc.cadDV || 0);

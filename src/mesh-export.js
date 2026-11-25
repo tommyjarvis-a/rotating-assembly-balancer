@@ -8,7 +8,10 @@ const cross = (a, b, c) => { const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], 
 const vtx = (pos, i) => [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]];
 const unit = n => { const l = Math.hypot(...n); return l > 0 ? n.map(x => x / l) : null; };
 // STEP / STL names: printable ASCII only (STEP strings need \X2\ escapes otherwise), quotes doubled for STEP.
-export const safeName = (s, d = 'body') => (String(s ?? '').replace(/[^\x20-\x7e]/g, '_').replace(/\s+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80)) || d;
+// L21 (0.2.0-alpha.7): apostrophe and ';' also become '_': the escaped form is valid ISO 10303-21 ('x'');'), but the
+// plain OCCT lexer misreads a doubled quote followed by ')', ',' or ';' and drops that body (probed: x'); ') ', ');).
+export const stepSafe = s => String(s ?? '').replace(/[';]/g, '_'); // the same mapping, for names whose spaces are kept (tool names)
+export const safeName = (s, d = 'body') => (String(s ?? '').replace(/[^\x20-\x7e]|[';]/g, '_').replace(/\s+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80)) || d;
 
 // STEP REAL (0.2.0-alpha.6): 15 significant digits; trailing zeros are stripped from the mantissa only. The old
 // formatter also stripped them from the exponent (−6.5e-11 was written −6.5E-1), which tilted the planes of some

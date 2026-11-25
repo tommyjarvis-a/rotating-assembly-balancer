@@ -67,7 +67,7 @@ test('faceted STEP with the hub: two separate bodies (hub, piece) in model coord
   const { text } = toFacetedStep([hub, g], { name: 'hub_and_counterweight' });
   const r = importStep(await occtP, unlatin1(text), { mode: 'accurate' }); assert.equal(r.bodies.length, 2);
   const hv = meshMoments(hub.pos, hub.idx), [bh, bp] = r.bodies;
-  assert.equal(bh.name, "hub_'A'"); assert.equal(bh.rho, 2700); assert.ok(near(bh.vol.m, hv.m, 1e-6));
+  assert.equal(bh.name, 'hub__A', "apostrophes become '_' (L21)"); assert.equal(bh.rho, 2700); assert.ok(near(bh.vol.m, hv.m, 1e-6));
   assert.equal(bp.name, 'Generated_CW'); same(derive(bp.vol), bp.vol.m * bp.rho * KGM3, g, 1e-6, 1e-4);
 });
 

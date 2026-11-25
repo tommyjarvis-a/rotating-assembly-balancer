@@ -71,6 +71,6 @@ test('L20: STEP strings and header fields escaped (quotes, backslashes, non-ASCI
   assert.equal(stepStr("a'b\\c"), "'a''b\\\\c'"); assert.equal(stepStr('aéb'), "'a\\X2\\00E9\\X0\\b'"); assert.equal(stepStr('x'.repeat(500)).length, 202);
   assert.equal(stepStr('a\\X2\\00E9\\X0\\b'), "'a\\\\X2\\\\00E9\\\\X0\\\\b'", 'a literal escape sequence is not decoded by readers');
   const r = toFacetedStep([cubeSoup()], { name: "x');#1=FOO('" });
-  assert.ok(!r.text.includes("x');#1=FOO('"), 'header injection escaped'); assert.ok(r.text.includes("FILE_NAME('x'');#1=FOO(''.stp'"), 'FILE_NAME escaped');
+  assert.ok(!r.text.includes("x');#1=FOO('"), 'header injection escaped'); assert.ok(r.text.includes("FILE_NAME('x_)_#1=FOO(.stp'"), 'FILE_NAME: quote and semicolon mapped to _ (L21)');
   const back = importStep(await occtP, unlatin1(r.text), {}); assert.equal(back.bodies.length, 1);
 });

@@ -53,14 +53,14 @@ test('single-solid file: the whole file is the hub (no subset); CAD floor applie
   assert.equal(g.unc.dc, g.unc.cadDc);
 });
 
-test('momentUnc: only the perpendicular part of the tessellation CG change counts; the CAD floor stays isotropic', () => {
+test('momentUnc: the perpendicular part of the tessellation CG change counts (L23: ×3, at least ¼ of the 3-D change); the CAD floor stays isotropic', () => {
   const axial = { dV: 0, dc: 1e-3, dcv: [[0, 0, 1e-3]] };
-  assert.equal(momentUnc(100, 50, axial, [0, 0, 1]), 0, 'axial CG change does not move U');
+  assert.ok(Math.abs(momentUnc(100, 50, axial, [0, 0, 1]) - 100 * 0.25e-3) < 1e-12, 'axial CG change: only the ¼ isotropic floor (L23)');
   assert.ok(Math.abs(momentUnc(100, 50, axial) - 0.1) < 1e-12, 'without an axis: the 3-D distance (as before)');
-  assert.ok(Math.abs(momentUnc(100, 50, axial, [1, 0, 0]) - 0.1) < 1e-12, 'perpendicular to an x axis');
+  assert.ok(Math.abs(momentUnc(100, 50, axial, [1, 0, 0]) - 0.3) < 1e-12, 'perpendicular to an x axis (×3, L23)');
   const old = { dV: 1e-4, dc: 2e-3 }; assert.ok(Math.abs(momentUnc(10, 20, old, [0, 0, 1]) - (10 * 2e-3 + 20 * 1e-4)) < 1e-12, 'no vectors: unchanged');
   const fl = cadFloor({ dV: 1e-5, dc: 1e-3, dcv: [[0, 0, 1e-3]] }, 0.1), p = momentUncParts(239, 39.5, fl, [0, 0, 2]);
-  assert.ok(p.floorSets && p.mesh < 1e-3 && Math.abs(p.total - (239 * 0.02 + 39.5 * 1e-3)) < 1e-9, JSON.stringify(p));
+  assert.ok(p.floorSets && Math.abs(p.mesh - (239 * 0.25e-3 + 39.5 * 1e-5)) < 1e-9 && Math.abs(p.total - (239 * 0.02 + 39.5 * 1e-3)) < 1e-9, JSON.stringify(p));
   assert.equal(p.floor, p.total);
   const big = cadFloor({ dV: 0.01, dc: 0.5, dcv: [[0.5, 0, 0]] }, 0.1), q = momentUncParts(10, 5, big, [0, 0, 1]);
   assert.ok(!q.floorSets && Math.abs(q.total - (10 * 0.5 + 5 * 0.01)) < 1e-12, 'mesh ± above the floor sets U');

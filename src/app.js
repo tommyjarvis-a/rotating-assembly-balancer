@@ -454,7 +454,7 @@ function hubMeshSync() {
 function runHubMesh(uid) {
   const H = st.bodies.find(b => b.uid === uid); if (!H || hjob || busy || st.bal.hubMesh === 'fast' || roleOf(H) !== 'hub' || H.fine) return;
   const w = new Worker(new URL('./hub-worker.js', import.meta.url), { type: 'module' }), t0 = performance.now(); let stage = 'starting', done = false;
-  const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); const q = hjob?.thenGen; hjob = null; $('#hjob').hidden = true; if (q) setTimeout(runGen, 0); };
+  const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); const q = hjob?.thenGen; hjob = null; $('#hjob').hidden = true; if (q) { dropQueuedGen(); setTimeout(runGen, 0); } };
   const fail = m => { const b = st.bodies.find(x => x.uid === uid); if (b) b.fineState = m; finish(); update(); };
   const tick = setInterval(() => { const s = (performance.now() - t0) / 1000; $('#hjobmsg').textContent = `${H.name}: ${stage}… ${s.toFixed(0)} s`; if (s > HUB_TIMEOUT_S) fail(`fine hub mesh timed out after ${HUB_TIMEOUT_S} s — using the import mesh; choose Fast for this file`); }, 250);
   hjob = { uid, cancel: why => { if (why === 'superseded') { finish(); return; } fail('fine hub mesh cancelled — using the import mesh (Re-mesh hub finely to retry)'); } };
@@ -522,7 +522,15 @@ const hubUncTxt = u => `${fmt(u.hub, 3)}${u.hubFloor ? ` <span id="hubfloor">[me
 const floorNote = u => u?.hubFloor ? ` The hub's ± is set by the CAD-tolerance floor (the file declares a ${fmt(u.cad, 3)} mm modelling uncertainty → ${fmt(u.hubFloor, 3)} g·mm); the hub mesh's own ± is ${fmt(u.hubMesh, 2)} g·mm, so a finer mesh cannot lower it — only a CAD file with a tighter modelling tolerance can.` : u?.fineRunning ? ' The fine hub mesh is still running; the ± will drop when it finishes.' : '';
 function verdictHtml(v, R, U, limit, id, contain = '', u = null) {
   const ru = `residual ${fmt(R, 5)} ± ${fmt(U, 3)} g·mm`;
-  if (v === 'unresolved') return `<span class="verdict unres" id="${id}">CAN'T RESOLVE</span> Can't resolve: ${ru} exceeds tolerance resolution (tol ${fmt(limit, 4)} g·mm). Use a finer mesh (accurate mass props, a CAD file with a tighter modelling tolerance) or a looser tolerance (≥ ${fmt(R + U, 4)} g·mm).${floorNote(u)}`;
+  // L22 (0.2.0-alpha.7): the advice depends on what blocks the verdict. U ≥ tol: only a smaller U (finer mesh / accurate
+  // mass props, or — when the CAD floor sets it — a tighter-tolerance CAD file) or a looser tol helps. U < tol: the
+  // uncertainty fits, the leftover |R| is just larger than tol − U, so reduce the leftover (a finer mesh would not help).
+  if (v === 'unresolved') {
+    const loose = `a looser tolerance (≥ ${fmt(R + U, 4)} g·mm)`, fix = U >= limit
+      ? (u?.hubFloor ? `The uncertainty alone is not below the tolerance, and it is set by the CAD-tolerance floor: use a CAD file with a tighter modelling tolerance or ${loose}.` : `The uncertainty alone is not below the tolerance: lower it (finer mesh, accurate mass props, a CAD file with a tighter modelling tolerance) or use ${loose}.`)
+      : `The uncertainty fits inside the tolerance; the leftover ${fmt(R, 5)} g·mm is larger than tol − U = ${fmt(limit - U, 4)} g·mm. Reduce the leftover (regenerate, e.g. with smaller cells) or use ${loose}.`;
+    return `<span class="verdict unres" id="${id}">CAN'T RESOLVE</span> Can't resolve: ${ru} exceeds tolerance resolution (tol ${fmt(limit, 4)} g·mm). ${fix}${U >= limit ? floorNote(u) : ''}`;
+  }
   const why = contain ? ` — <span class="flag">${esc(contain)}</span>` : v === 'pass' ? ` (|R| + U ≤ ${fmt(limit, 4)})` : ` (|R| − U > ${fmt(limit, 4)})`;
   return `<span class="verdict ${v === 'pass' ? 'pass' : 'fail'}" id="${id}">${v === 'pass' ? 'PASS' : 'FAIL'}</span> ${ru}${why}`;
 }
@@ -632,6 +640,7 @@ function renderGen(S, sp) {
     <div class="hint">The piece is a Counterweight in check mode above and a row in the body table. Export it below (STL or faceted STEP, mm, model coordinates).</div>`;
 }
 let gjob = null;
+const dropQueuedGen = () => { if (gjob?.queued) { gjob = null; $('#gjob').hidden = true; $('#gen').disabled = false; } };
 // L14 contact, M11 margin and the Check-containment tolerance (same as runContain). Hub contact is judged within the
 // hub mesh deflection plus 1.5 × the margin (where the hub meets the Boundary the contact vertices are inset by the
 // margin), capped at a tenth of the cell — not the old fixed 0.5 mm.
@@ -642,7 +651,15 @@ const xfer = b => ({ pos: b.pos.slice(), idx: b.idx.slice() }); // copies whose 
 function runGen() {
   const S = balanceState(), msg = (m, bad) => { $('#genmsg').textContent = m; $('#genmsg').className = 'hint' + (bad ? ' bad' : ''); };
   if (!S.hub) return msg('set one body as Hub first', true);
-  if (hjob) { hjob.thenGen = true; return msg('waiting for the fine hub mesh — the generator starts when it finishes (Cancel it or choose Hub mesh: Fast to use the import mesh)'); }
+  // L24 (0.2.0-alpha.7): a Generate queued behind the fine hub re-mesh shows the generator card, and its Cancel drops the
+  // queued run (the re-mesh carries on). Cancelling the re-mesh or choosing Fast starts the queued run on the import mesh.
+  if (hjob) {
+    if (gjob && !gjob.queued) return msg('the generator is already running', true);
+    hjob.thenGen = true; if (gjob) return;
+    gjob = { queued: true, cancel: () => { if (hjob) hjob.thenGen = false; dropQueuedGen(); msg('generation cancelled (it was waiting for the fine hub mesh, which carries on)'); } };
+    $('#gjob').hidden = false; $('#gen').disabled = true; $('#gprog').value = 0; $('#gjobmsg').textContent = 'Generator: waiting for the fine hub mesh…';
+    return msg('waiting for the fine hub mesh — the generator starts when it finishes (Cancel here drops this run; Cancel on the re-mesh or Hub mesh: Fast starts it now on the import mesh)');
+  }
   if (S.hi.boundary < 0) return msg('set one body as Boundary first', true);
   if (S.band.error) return msg('axial band: ' + S.band.error, true);
   const am = addedMaterial(st.bal.added, S.hub); if (!am) return msg('choose the added material (or type its density)', true);

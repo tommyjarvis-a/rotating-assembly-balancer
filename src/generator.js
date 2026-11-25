@@ -260,28 +260,36 @@ export function generate({ boundary, hub, axis, band, target, rho, cell, tol, ma
   const openPts = m => { const c = new Map(), out = []; for (let t = 0; t < m.idx.length; t += 3) for (let k = 0; k < 3; k++) { const a = m.idx[t + k], b = m.idx[t + (k + 1) % 3], e = a < b ? a * 4294967296 + b : b * 4294967296 + a; c.set(e, (c.get(e) || 0) + 1); }
     for (const [e, n] of c) if (n !== 2) { const a = Math.floor(e / 4294967296); out.push(m.posF[3 * a], m.posF[3 * a + 1], m.posF[3 * a + 2]); } return out; };
   const cTolF = checkTol > 0 ? checkTol : containTol(IB.diag, []);
-  let bestMesh = null, iter = 0, dQ = [0, 0], rounds = 0, forbidden = 0;
+  let bestMesh = null, iter = 0, dQ = [0, 0], rounds = 0, forbidden = 0, extra = 0, fellBack = false;
+  // L22 (0.2.0-alpha.7): when a 'pass' run has not reached |R| ≤ tol − U by maxIter, it keeps minimising |R| for up to
+  // maxIter more iterations (every iteration a candidate, as in 'minimal') instead of returning its last, often poor,
+  // candidate; it still stops as soon as a contained candidate meets the pass stop tolerance.
+  const stopT = tol, lim = () => maxIter + 2 * rounds + extra, minimising = () => goal === 'minimal' || fellBack;
   const better = (m, b) => !b || (m.ok && !b.ok) || (m.ok === b.ok && Math.hypot(...m.R) < Math.hypot(...b.R));
-  for (iter = 1; iter <= maxIter + 2 * rounds; iter++) {
+  for (iter = 1; iter <= lim(); iter++) {
     chk(); progress(`Meshing (iteration ${iter})`, 0.5 + 0.45 * (iter - 1) / maxIter);
     const raw = mesh(); let R = [target[0] - raw.Q[0] - dQ[0], target[1] - raw.Q[1] - dQ[1]];
-    if (Math.hypot(...R) <= tol || capped || iter >= maxIter || (goal === 'minimal' && iter >= 2)) { // minimal: every iteration is a candidate, the best contained one wins
+    if (Math.hypot(...R) <= tol || capped || iter >= maxIter || (minimising() && iter >= 2)) { // minimal: every iteration is a candidate, the best contained one wins
       progress(`Keeping the piece inside the Boundary (iteration ${iter})`, 0.5 + 0.45 * (iter - 0.5) / maxIter);
       const m = contained(raw); dQ = [m.Q[0] - raw.Q[0], m.Q[1] - raw.Q[1]]; R = [target[0] - m.Q[0], target[1] - m.Q[1]]; m.R = R; m.iter = iter; m.cells = selList.size;
       const cv = containment(IB, m.posF, m.idx, { tol: cTolF, cancelled, maxEdgeTests: EDGE_TESTS, edgeList: true }), open = meshCheck(m.posF, m.idx, m.vol).open;
       m.ok = cv.inside && !cv.crossSkipped && !open;
       if (better(m, bestMesh)) bestMesh = m;
-      if (m.ok && (Math.hypot(...R) <= tol || capped)) break;
+      if (m.ok && (Math.hypot(...R) <= stopT || capped)) break;
       if (!m.ok && rounds < forbidRounds) {
         const bad = []; for (const v of cv.outside) bad.push(m.posF[3 * v], m.posF[3 * v + 1], m.posF[3 * v + 2]);
         for (let e = 0; e < cv.crossEdges.length; e += 2) for (const v of [cv.crossEdges[e], cv.crossEdges[e + 1]]) bad.push(m.posF[3 * v], m.posF[3 * v + 1], m.posF[3 * v + 2]);
         const nf = forbid(bad.length ? bad : openPts(m)); if (nf) { rounds++; forbidden += nf; progress(`Retreating from a narrow concave feature (${forbidden} grid nodes excluded)`, 0.5 + 0.45 * (iter - 0.5) / (maxIter + 2 * rounds)); refine(); continue; }
       }
-      if (iter >= maxIter + 2 * rounds) break;
+      if (iter >= lim()) {
+        if (goal === 'pass' && !fellBack) { fellBack = true; extra += maxIter; tol = GEN.minTolFrac * Tm; progress(`Leftover above tol − U; minimising it (iteration ${iter})`, 0.5 + 0.45 * (iter - 0.5) / lim()); }
+        else break;
+      }
     }
-    if (iter < maxIter + 2 * rounds) { Tv = [Tv[0] + R[0], Tv[1] + R[1]]; refine(); if (cancelled()) chk(); }
+    if (iter < lim()) { Tv = [Tv[0] + R[0], Tv[1] + R[1]]; refine(); if (cancelled()) chk(); }
   }
   if (forbidden) notes.push(`${forbidden} grid nodes next to narrow concave boundary features were excluded so the piece stays inside (${rounds} round${rounds > 1 ? 's' : ''})`);
+  if (fellBack) notes.push(`|R| did not reach tol − U = ${stopT.toPrecision(3)} g·mm within ${maxIter} iterations, so the run kept minimising |R| (${iter > lim() ? lim() : iter} iterations in all)`);
   const m = bestMesh, world = fromFrame(m.posF, fr), idx = Uint32Array.from(m.idx);
   // checks: one piece, closed / manifold, containment, hub contact
   const par = new Int32Array(world.length / 3).map((_, i) => i), root = i => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
@@ -305,7 +313,7 @@ export function generate({ boundary, hub, axis, band, target, rho, cell, tol, ma
     if (classify(IH, x) === 'in') { const d = nearSurface(IH, x, h); if (Number.isFinite(d)) dipH = Math.max(dipH, d); }
   }
   let bandOut = 0; for (let i = 2; i < m.posF.length; i += 3) if (m.posF[i] < w0 - 1e-9 || m.posF[i] > w1 + 1e-9) bandOut++;
-  return { pos: world, idx, frame: { o: fr.o, R: fr.R }, cell: h, cellW: hw, grid: [NU, NV, NW], allowed: nAllowed, cells: m.cells, iterations: m.iter, residual: m.R, achieved: m.Q, target, tol: tolIn, stopTol: tol, unc: U0, goal,
+  return { pos: world, idx, frame: { o: fr.o, R: fr.R }, cell: h, cellW: hw, grid: [NU, NV, NW], allowed: nAllowed, cells: m.cells, iterations: m.iter, residual: m.R, achieved: m.Q, target, tol: tolIn, stopTol: stopT, minimised: fellBack, unc: U0, goal,
     volume: m.vol, mass: m.vol * rho * KGM3, components: comps.size, open: closed.open, hubVertices: hubContact, hubGap: Number.isFinite(hubGap) ? hubGap : null, contactTol: ctH, dipBoundary: ver.maxOut, maxOut: ver.maxOut, dipHub: dipH, reverted: m.reverted, inset: m.inset, split: m.split, margin: mg, checkTol: cTol, contained: ver.inside && !ver.crossSkipped, outPts: ver.outPts,
     outsideBoundary: ver.nOut, crossBoundary: ver.crossSkipped ? null : ver.crossings, insideHub: ver.hubOverlap.nIn, outsideBand: bandOut, band: [w0, w1], capped, notes, ms: Date.now() - t0 };
 }

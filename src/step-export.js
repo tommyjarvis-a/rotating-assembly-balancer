@@ -1,4 +1,4 @@
-import { stepReal, stepStr } from './mesh-export.js';
+import { stepReal, stepStr, stepSafe } from './mesh-export.js';
 import { loops, rotMat, valid } from './tools.js';
 // Minimal AP214 (AUTOMOTIVE_DESIGN) writer: each tool becomes a MANIFOLD_SOLID_BREP made of planar
 // and cylindrical ADVANCED_FACEs (an extruded line/arc profile), in its own PRODUCT, units mm.
@@ -49,7 +49,7 @@ export function toStep(tools, { name = 'rotating-assembly-balancer', density = t
     }
     const cap = (lps, z, s) => faces.push(E(`ADVANCED_FACE('',(${lps.map((l, i) => E(`${i ? 'FACE_BOUND' : 'FACE_OUTER_BOUND'}('',${l},.T.)`)).join(',')}),${E(`PLANE('',${ax2(W([0, 0], z), zA, V([1, 0, 0]))})`)},${s})`));
     cap(top, t.h, '.T.'); cap(bot, 0, '.F.');
-    const nm = (t.sign < 0 ? 'REMOVE_' : '') + t.name;
+    const nm = stepSafe((t.sign < 0 ? 'REMOVE_' : '') + t.name); // L21: ' and ; → _ (plain OCCT drops the solid otherwise)
     const solid = E(`MANIFOLD_SOLID_BREP(${str(nm)},${E(`CLOSED_SHELL('',(${faces.join(',')}))`)})`);
     const rep = E(`ADVANCED_BREP_SHAPE_REPRESENTATION(${str(nm)},(${solid},${ax2([0, 0, 0], [0, 0, 1], [1, 0, 0])}),${ctx})`);
     const prod = E(`PRODUCT(${str(nm)},${str(nm)},'',(${mech}))`);
@@ -65,5 +65,5 @@ export function toStep(tools, { name = 'rotating-assembly-balancer', density = t
     }
   }
   const ts = new Date().toISOString().slice(0, 19);
-  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((${stepStr(name + ' counterweights', 250)}),'2;1');\nFILE_NAME(${stepStr(name + '.stp', 250)},'${ts}',(''),(''),'rotating-assembly-balancer','rotating-assembly-balancer','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n${L.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
+  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((${stepStr(stepSafe(name) + ' counterweights', 250)}),'2;1');\nFILE_NAME(${stepStr(stepSafe(name) + '.stp', 250)},'${ts}',(''),(''),'rotating-assembly-balancer','rotating-assembly-balancer','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n${L.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
 }
