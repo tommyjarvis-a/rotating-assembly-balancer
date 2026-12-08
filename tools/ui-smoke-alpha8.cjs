@@ -14,6 +14,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
     p.on('pageerror', e => errs.push(e.message));
     const check = (label, ok, info = '') => { res.push(`${ok ? 'ok ' : 'FAIL'} ${label}${info ? ' — ' + info : ''}`); if (!ok) fail++; };
     const idx = n => p.evaluate(n => rab.st.bodies.findIndex(b => b.name === n), n);
+    const load2 = async () => { await p.setInputFiles('#file', FIX); await p.waitForFunction(() => /bodies ·/.test(document.querySelector('#status').textContent), null, { timeout: 60000 }); await p.waitForTimeout(300); };
     const vis = sel => p.evaluate(s => { const e = document.querySelector(s); if (!e || e.hidden) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; }, sel);
     const names = () => p.evaluate(() => [...document.querySelectorAll('#bodies tr[data-row] .n')].map(e => e.textContent));
     const roles = () => p.evaluate(() => rab.st.bodies.map(b => b.role || ''));
@@ -32,6 +33,18 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       check('guide does not start by itself', !(await vis('#guide')) && !(await p.evaluate(() => document.querySelector('#guide').textContent.trim())));
       check('no reminder text beside the button', await p.evaluate(() => { const s = document.querySelector('#startbal'), n = s.nextElementSibling; return !n || n.id === 'guide' || n.hidden || !/set|remember|first/i.test(n.textContent); }));
       check('file chip names the file', /scroll-hub\.stp/.test(await p.textContent('#fcname')));
+      check('file chip button is labelled "add bodies"', await vis('#fcreplace') && (await p.textContent('#fcreplace')).trim() === 'add bodies');
+      {
+        const before = await p.evaluate(() => rab.st.bodies.map(b => b.name));
+        const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#fcreplace')]);
+        await fc.setFiles(FIX);
+        await p.waitForFunction(n => rab.st.bodies.length >= 2 * n, before.length, { timeout: 60000 });
+        const after = await p.evaluate(() => rab.st.bodies.map(b => b.name));
+        check('"add bodies" adds a second copy and renames only the added solids ("name #1")',
+          after.length === 2 * before.length && JSON.stringify(after.slice(0, before.length)) === JSON.stringify(before) &&
+          JSON.stringify(after.slice(before.length)) === JSON.stringify(before.map(n => n + ' #1')), JSON.stringify(before) + ' -> ' + JSON.stringify(after));
+        await p.reload(); await load2();
+      }
       check('drop zone hidden after import', !(await vis('#drop')));
       // ---- compact list ----
       const geo = await p.evaluate(() => { const r = document.querySelector('#bodies tbody tr'), rm = r.querySelector('.rmw'), [a, m] = rm.querySelectorAll('select'); return { h: r.getBoundingClientRect().height, dy: Math.abs(a.getBoundingClientRect().top - m.getBoundingClientRect().top), dx: m.getBoundingClientRect().left - a.getBoundingClientRect().right, cols: document.querySelectorAll('#bodies thead th').length }; });

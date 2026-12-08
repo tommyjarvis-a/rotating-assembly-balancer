@@ -5,8 +5,12 @@
 UI cleanup and guided setup (work order `rab-ui-cleanup`, approved mockups 00–09). The light look is kept and every
 control and element id from alpha.7 is still there. The counterweight shape, mesh budget and CAD-tolerance floor are
 unchanged.
-- **Import**: after import the drop zone becomes a file chip (name · bodies · triangles · import notes · Replace file…).
+- **Import**: after import the drop zone becomes a file chip (name · bodies · triangles · import notes · add bodies).
   Import options move under Advanced.
+  Later change (2026-12-08): the chip button "Replace file…" is now labelled **add bodies**. It still opens the same file
+  picker and *adds* the chosen file's bodies to the loaded model (nothing is replaced or cleared); a body whose name is
+  already taken is renamed "name #n" (`uniqueNames`), in STEP and in STL. The file input is cleared after each pick, so
+  the same file can be added again.
 - **Parts list**: same columns and content, but rows are 18 px instead of 54. Role and material sit side by side.
   Click the Body, Role / material, ρ or Mass header to sort (click again to reverse). A caption shows the sort. Ties
   keep file order, and a Boundary ("region") sorts last by mass. The detail line that used to be printed in each row is
