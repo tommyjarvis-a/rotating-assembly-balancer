@@ -11,8 +11,8 @@ import { toStep } from '../src/step-export.js';
 import { makeTool } from '../src/tools.js';
 import { importStep } from '../src/import-core.js';
 import { remeshBody, HUB_FINE } from '../src/hub-mesh.js';
-import { momentUncParts, MESH_UNC } from '../src/statics.js';
-import { bodyBBox } from '../src/bodies.js';
+import { momentUncParts, MESH_UNC, verdictU } from '../src/statics.js';
+import { bodyBBox, cadFloor } from '../src/bodies.js';
 import { derive } from '../src/mass.js';
 import { unlatin1 } from '../src/step-meta.js';
 const occtP = createRequire(import.meta.url)('../vendor/occt-import-js/occt-import-js.js')();
@@ -74,4 +74,17 @@ test('L23: fine re-mesh ± bounds the measured moment error against the exact so
   for (const [ratio, angular] of [[2e-3, 0.5], [1e-3, 0.5], [2e-3, 0.2], [5e-4, 0.2], [HUB_FINE.ratio, HUB_FINE.angular]]) {
     const f = remeshBody(occt, buf, 0, { expect: { bbox: bodyBBox(h), count: r.bodies.length }, L: { ...HUB_FINE, ratio, angular } }); chk(f.vol, f.unc, `${ratio}/${angular}`);
   }
+});
+
+test('L26: the CAD floor "sets" U only when it accounts for the whole total (Fast mode: the coarse mesh ± still adds); total and verdict unchanged', () => {
+  // NX-file numbers: hub 239 g, |U| 39.76 g·mm, file tolerance 0.1 mm → floor 0.02 mm CG / 0.001 volume
+  const m = 239, Um = 39.756, fast = cadFloor({ dV: 0.0075, dc: 0.0049, dcv: [[0, 0, 0.0049], [0, 0, 0.0049]] }, 0.1), fine = cadFloor({ dV: 1.8e-4, dc: 7e-4, dcv: [[0, 0, 7e-4]] }, 0.1);
+  const pf = momentUncParts(m, Um, fast, [0, 0, 1]), pn = momentUncParts(m, Um, fine, [0, 0, 1]);
+  assert.ok(Math.abs(pf.total - (m * 0.02 + Um * 0.0075)) < 1e-9 && Math.abs(pf.floor - (m * 0.02 + Um * 0.001)) < 1e-9, JSON.stringify(pf)); // the floor values and total are as before
+  assert.equal(pf.floorSets, false, 'Fast: the mesh volume ± is above the floor — a finer mesh lowers U');
+  assert.ok(pf.total > pf.floor * 1.05, 'U 5.08 vs floor 4.82');
+  assert.equal(pn.floorSets, true, 'Fine: the floor is the whole U — a finer mesh cannot lower it'); assert.ok(Math.abs(pn.total - pn.floor) < 1e-9);
+  // the verdict only reads total: tolerance 5 is CAN'T RESOLVE in Fast (U 5.08), PASS with the fine ± (U 4.82) and a small leftover
+  assert.equal(verdictU(0.1, pf.total, 5), 'unresolved'); assert.equal(verdictU(0.1, pn.total, 5), 'pass');
+  assert.equal(verdictU(0.1, pf.total, 5.05), 'unresolved');
 });

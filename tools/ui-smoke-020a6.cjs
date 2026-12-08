@@ -69,6 +69,13 @@ const url = process.argv[2] || 'http://localhost:8765/', FX = path.join(__dirnam
         check('L24: generator Cancel drops the queued run (message), the re-mesh carries on', /cancelled/.test(q2.msg) && !q2.gjob && !q2.gen && (q2.hjob || (await hub()).isFine), JSON.stringify(q2));
         await waitFine(); await p.waitForTimeout(300);
         check('L24: … and nothing is generated when the re-mesh finishes', (await hub()).isFine && !(await p.evaluate(() => rab.st.bodies.some(b => b.generated))) && /cancelled/.test(await p.textContent('#genmsg')));
+        // ---- L25 (alpha.7): a Cancel in the gap right after the re-mesh ends (before the deferred start runs) must not start the run ----
+        // A MutationObserver callback is a microtask: it runs when the re-mesh's finish() has hidden #hjob, before the setTimeout(…, 0) start.
+        await p.evaluate(() => { window.__gap = { fired: false, msg: '' }; const o = new MutationObserver(() => { if (document.querySelector('#hjob').hidden && !window.__gap.fired && !document.querySelector('#gjob').hidden) { window.__gap.fired = true; document.querySelector('#gcancel').click(); window.__gap.msg = document.querySelector('#genmsg').textContent; o.disconnect(); } }); o.observe(document.querySelector('#hjob'), { attributes: true, attributeFilter: ['hidden'] }); });
+        const q4 = await startQueued(null);
+        await waitFine(); await p.waitForTimeout(2500);
+        const gap = await p.evaluate(() => ({ ...window.__gap, started: rab.st.bodies.some(b => b.generated) || !document.querySelector('#gjob').hidden || /^Generator:/.test(document.querySelector('#gjobmsg').textContent) && !document.querySelector('#gjob').hidden, gen: document.querySelector('#gen').disabled, now: document.querySelector('#genmsg').textContent }));
+        check('L25: Cancel inside the gap after the re-mesh ends reports cancelled and Generate does NOT start', q4.gjob && gap.fired && /cancelled/.test(gap.msg) && !gap.started && !gap.gen && /cancelled/.test(gap.now), JSON.stringify(gap));
         const q3 = await startQueued('#hcancel');
         await p.waitForFunction(() => { const v = document.querySelector('#genverdict'); return (v && v.dataset.v !== 'pending') || /generator:/.test(document.querySelector('#genmsg').textContent); }, null, { timeout: 180000 });
         check('L24: cancelling the re-mesh instead starts the queued run on the import mesh', q3.gjob && (await hub()).isImport && await p.evaluate(() => rab.st.bodies.some(b => b.generated)), JSON.stringify(q3));

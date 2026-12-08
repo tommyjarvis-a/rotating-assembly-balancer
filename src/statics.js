@@ -106,7 +106,10 @@ export function momentUncParts(m, Umag, unc, w = null) {
   const mesh = Math.abs(m) * dcM + Math.abs(Umag) * (ms.dV || 0);
   if (!(unc.cadDc > 0 || unc.cadDV > 0)) return { total: mesh, mesh, floor: 0, floorSets: false };
   const total = Math.abs(m) * Math.max(dcM, unc.cadDc || 0) + Math.abs(Umag) * Math.max(ms.dV || 0, unc.cadDV || 0), floor = Math.abs(m) * (unc.cadDc || 0) + Math.abs(Umag) * (unc.cadDV || 0);
-  return { total, mesh, floor, floorSets: total > mesh * (1 + 1e-12) };
+  // L26 (0.2.0-alpha.7): the floor "sets" U only when it accounts for the whole total (a finer mesh then cannot lower it). When
+  // the mesh part still adds to U (Fast mode: the coarse mesh ± is above the floor in one component) floorSets is false: a finer
+  // mesh lowers U toward the floor. total itself (the verdict input) is unchanged.
+  return { total, mesh, floor, floorSets: floor > 0 && floor >= total * (1 - 1e-9) };
 }
 export const momentUnc = (m, Umag, unc, w = null) => momentUncParts(m, Umag, unc, w).total;
 // Verdict with the input uncertainty U (g·mm): PASS only if |R| + U ≤ tol, FAIL if |R| − U > tol, else 'unresolved'

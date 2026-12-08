@@ -454,7 +454,7 @@ function hubMeshSync() {
 function runHubMesh(uid) {
   const H = st.bodies.find(b => b.uid === uid); if (!H || hjob || busy || st.bal.hubMesh === 'fast' || roleOf(H) !== 'hub' || H.fine) return;
   const w = new Worker(new URL('./hub-worker.js', import.meta.url), { type: 'module' }), t0 = performance.now(); let stage = 'starting', done = false;
-  const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); const q = hjob?.thenGen; hjob = null; $('#hjob').hidden = true; if (q) setTimeout(() => { dropQueuedGen(); runGen(); }, 0); };
+  const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); const q = hjob?.thenGen; hjob = null; $('#hjob').hidden = true; if (q) setTimeout(() => { if (gjob?.queued) { dropQueuedGen(); runGen(); } }, 0); }; // L25: a Cancel in the gap (gjob already dropped) must not start the run
   const fail = m => { const b = st.bodies.find(x => x.uid === uid); if (b) b.fineState = m; finish(); update(); };
   const tick = setInterval(() => { const s = (performance.now() - t0) / 1000; $('#hjobmsg').textContent = `${H.name}: ${stage}… ${s.toFixed(0)} s`; if (s > HUB_TIMEOUT_S) fail(`fine hub mesh timed out after ${HUB_TIMEOUT_S} s — using the import mesh; choose Fast for this file`); }, 250);
   hjob = { uid, cancel: why => { if (why === 'superseded') { finish(); return; } fail('fine hub mesh cancelled — using the import mesh (Re-mesh hub finely to retry)'); } };
@@ -481,7 +481,7 @@ function balanceState() {
   // 0.2.0-alpha.6: only the tessellation CG change perpendicular to the axis direction counts; the CAD floor is isotropic
   const uB = b => momentUnc(bmass(b), staticOf(bodyMoments(b), ax).mag, b.unc, ax.d), hubP = momentUncParts(bmass(hub), H.mag, hub.unc, ax.d);
   const uHub = hubP.total, uLoad = lb && pin ? Math.abs(lm) * pin.e * (lb.unc?.dV || 0) : 0, uCw = cws.reduce((a, i) => a + uB(st.bodies[i]), 0);
-  const unc = { hub: uHub, hubMesh: hubP.mesh, hubFloor: hubP.floorSets ? hubP.floor : 0, cad: hub.unc?.cad, fineRunning: !!hjob, load: uLoad, base: uHub + uLoad, cw: uCw, total: uHub + uLoad + uCw };
+  const unc = { hub: uHub, hubMesh: hubP.mesh, hubFloor: hubP.floorSets ? hubP.floor : 0, hubFloorVal: hubP.floor, cad: hub.unc?.cad, fineRunning: !!hjob, load: uLoad, base: uHub + uLoad, cw: uCw, total: uHub + uLoad + uCw };
   const check = cws.length ? checkBalance({ base, cw: cwS.U, M, rpm: st.bal.rpm, tol: st.bal.tol, pinAng: pin ? pin.ang : null, unc: unc.total }) : null;
   return { hi, hub, H, pin, lm, lb, loadU, base: vec(base), target, band, cws, cwS, check, M, unc, isoBase: isoReadout(Math.hypot(...base), hubMom.m, st.bal.rpm) };
 }
@@ -519,7 +519,7 @@ function renderBalance(fr, sp) {
 // M10: one verdict rendering for check mode and the generator. v: 'pass' | 'fail' | 'unresolved'.
 const hubUncTxt = u => `${fmt(u.hub, 3)}${u.hubFloor ? ` <span id="hubfloor">[mesh ± ${fmt(u.hubMesh, 2)}; set by the CAD-tolerance floor]</span>` : ''}${u.fineRunning ? ' <span class="hint">(fine hub mesh running)</span>' : ''}`;
 // 0.2.0-alpha.6: when the hub's ± is set by the CAD-tolerance floor, say so (a finer mesh cannot lower it)
-const floorNote = u => u?.hubFloor ? ` The hub's ± is set by the CAD-tolerance floor (the file declares a ${fmt(u.cad, 3)} mm modelling uncertainty → ${fmt(u.hubFloor, 3)} g·mm); the hub mesh's own ± is ${fmt(u.hubMesh, 2)} g·mm, so a finer mesh cannot lower it — only a CAD file with a tighter modelling tolerance can.` : u?.fineRunning ? ' The fine hub mesh is still running; the ± will drop when it finishes.' : '';
+const floorNote = u => u?.hubFloor ? ` The hub's ± is set by the CAD-tolerance floor (the file declares a ${fmt(u.cad, 3)} mm modelling uncertainty → ${fmt(u.hubFloor, 3)} g·mm); the hub mesh's own ± is ${fmt(u.hubMesh, 2)} g·mm, so a finer mesh cannot lower it — only a CAD file with a tighter modelling tolerance can.` : u?.fineRunning ? ' The fine hub mesh is still running; the ± will drop when it finishes.' : u?.hubFloorVal > 0 && u.hubMesh > 0 ? ` The hub's mesh ± (${fmt(u.hubMesh, 2)} g·mm) still adds to it on top of the CAD-tolerance floor (${fmt(u.hubFloorVal, 3)} g·mm): a finer hub mesh (Hub mesh: Fine) lowers the ± toward the floor.` : '';
 function verdictHtml(v, R, U, limit, id, contain = '', u = null) {
   const ru = `residual ${fmt(R, 5)} ± ${fmt(U, 3)} g·mm`;
   // L22 (0.2.0-alpha.7): the advice depends on what blocks the verdict. U ≥ tol: only a smaller U (finer mesh / accurate

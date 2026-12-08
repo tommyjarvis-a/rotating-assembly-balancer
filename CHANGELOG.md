@@ -20,6 +20,14 @@ tolerance are unchanged (Steven accepted the ±4.82 g·mm floor on the NX file o
   re-mesh carries on. Cancelling the re-mesh (or choosing Fast) still starts the queued run on the import mesh.
   Smoke 021 "Cancel stops the generator" passes in Chromium, Firefox and WebKit (the failing Firefox restore race in
   that smoke is also fixed).
+- **L25** a Cancel in the few ms after the re-mesh ends (its deferred start was already scheduled) reported "cancelled"
+  but the run started anyway. The deferred start now runs only if the queued job is still there (`gjob?.queued`).
+  Smoke 020a6 cancels inside that gap (from a MutationObserver microtask on `#hjob`): without the guard the run starts
+  ("generated in 1.7 s"), with it nothing starts.
+- **L26** in Fast mode (coarse hub mesh ±) the CAD floor was reported as "setting" U (hint: "a finer mesh cannot lower
+  it") although the mesh ± still added to it: NX file, Fast U 5.079 vs floor 4.82; Fine U 4.82 passes at tol 5.
+  `floorSets` is now true only when the floor accounts for the whole total; otherwise the hint says a finer hub mesh
+  (Hub mesh: Fine) lowers the ± toward the floor. The floor (±4.82) and the verdict (which reads the total) are unchanged.
 
 ## 0.2.0-alpha.6 — 2026-11-24 (alpha)
 
