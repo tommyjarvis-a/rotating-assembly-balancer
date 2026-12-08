@@ -90,7 +90,8 @@ const url = process.argv[2] || 'http://localhost:8765/', FX = path.join(__dirnam
         await p.waitForFunction(() => { const v = document.querySelector('#genverdict'); return (v && v.dataset.v !== 'pending') || /generator:/.test(document.querySelector('#genmsg').textContent); }, null, { timeout: 180000 });
         const S = await p.evaluate(() => rab.balanceState().unc), gt = await p.textContent('#genout');
         check('CAD tolerance: hub ± set by the floor, breakdown shows the much smaller mesh ±', S.hubFloor > 0 && S.hubMesh < S.hubFloor / 10 && /set by the CAD-tolerance floor/.test(gt), `hub ± ${S.hub.toFixed(4)} (mesh ${S.hubMesh.toExponential(2)}, floor ${S.hubFloor.toFixed(4)}) g·mm`);
-        check('CAN\'T RESOLVE says the floor (not the mesh) limits it', /CAN.T RESOLVE/.test(await p.textContent('#genverdict')) && /a finer mesh cannot lower it/.test(gt), (await p.textContent('#genverdict')));
+        check('CAN\'T RESOLVE says the floor (not the mesh) limits it', /CAN.T RESOLVE/.test(await p.textContent('#genverdict')) && /a finer mesh cannot lower it/.test(gt) && !/Use a finer mesh/i.test(await p.textContent('#genout')), (await p.textContent('#genverdict')));
+        check('L22: the CAN\'T RESOLVE hint does not advise a finer mesh when the floor sets U', !/finer mesh \(accurate/.test(await p.textContent('#genout')));
       }
       check('no CSP violations (hub worker)', (await p.evaluate(() => window.__csp)).length === 0, JSON.stringify(await p.evaluate(() => window.__csp)));
       check('no page errors', errs.length === 0, errs.join(' | '));

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.0-alpha.7 — 2026-12-08 (alpha)
+
+The four Lows (L21–L24) from the alpha.6 gate. The CAD-tolerance floor and the CAN'T RESOLVE label at the default
+tolerance are unchanged (Steven accepted the ±4.82 g·mm floor on the NX file on 2026-12-08).
+- **L21** exported names: `'` and `;` become `_` (`safeName` for the faceted STEP / STL names, `stepSafe` for the
+  counterweight STEP product / header names). A name like `x');#1=FOO('` is valid STEP, but plain OCCT dropped that
+  body. Tests read both STEP kinds back with OCCT; OCP check: every body survives.
+- **L22** when |R| + U ≤ tol is not reached after the normal iterations, a 'pass' run keeps minimising |R| (up to
+  `maxIter` more iterations, every one a candidate) and stops early once a contained candidate meets tol − U; a note
+  says so. NX file, tol 4.9 (U 4.82): leftover 0.214 CAN'T RESOLVE → 0.0408 **PASS**. The CAN'T RESOLVE hint now depends on
+  the cause: U ≥ tol → lower U or loosen tol (no "finer mesh" advice when the CAD floor sets U); U < tol → the leftover
+  is too large, regenerate / loosen.
+- **L23** tessellation ± perpendicular term = max(3 × ⊥ shift, ¼ × 3-D shift) (`MESH_UNC`), so it bounds the real
+  error of a near-axisymmetric body. NX hub, fine mesh: ± 0.0090 → 0.050 g·mm vs measured error 0.0137 (OCP exact
+  B-rep); import mesh ± 1.18 vs 0.237. Scroll-hub fixture: ± covers the measured error for the import mesh and five
+  fine-mesh settings (unit test). The CAD floor is untouched.
+- **L24** a Generate queued behind the fine hub re-mesh shows the generator card; its Cancel drops the queued run and the
+  re-mesh carries on. Cancelling the re-mesh (or choosing Fast) still starts the queued run on the import mesh.
+  Smoke 021 "Cancel stops the generator" passes in Chromium, Firefox and WebKit (the failing Firefox restore race in
+  that smoke is also fixed).
+
 ## 0.2.0-alpha.6 — 2026-11-24 (alpha)
 
 Fine hub mesh by default, plus the Lows L16–L20 from the alpha.4/alpha.5 gate.
