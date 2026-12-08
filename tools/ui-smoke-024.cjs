@@ -11,6 +11,8 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = process.env.STP |
   for (const name of (process.env.BROWSERS || 'chromium').split(',')) {
     const b = await pw[name].launch({ headless: !process.env.HEADED }), ctx = await b.newContext({ viewport: { width: 1500, height: 1000 }, acceptDownloads: true });
     const p = await ctx.newPage(), errs = [], res = [];
+    // 0.2.0-alpha.8: these smokes drive the full control set, so open the folds (Hub static balance, Generate, Advanced, axis numbers, Pick in 3-D)
+    await p.addInitScript(() => document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('details.fold').forEach(d => { d.open = true; })));
     p.on('pageerror', e => errs.push(e.message));
     await p.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI)); });
     const check = (label, ok, info = '') => { res.push(`${ok ? 'ok ' : 'FAIL'} ${label}${info ? ' — ' + info : ''}`); if (!ok) fail++; };
@@ -30,7 +32,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = process.env.STP |
     const diff = (a, b2) => a && b2 ? `ΔV ${(a.V / b2.V - 1).toExponential(2)}, ΔCG ${Math.hypot(...a.c.map((v, k) => v - b2.c[k])).toExponential(2)} mm` : 'missing';
     try {
       await p.goto(url); const t0 = Date.now(); await load(FIX); const tImp = (Date.now() - t0) / 1000;
-      check('version 0.2.0-alpha.7 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.7');
+      check('version 0.2.0-alpha.8 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.8');
       check('About: STEP export is faceted (planar triangles, not B-spline), NX imports it as a faceted / sewn solid', /faceted/.test(await p.textContent('#aboutstep')) && /not B-spline/.test(await p.textContent('#aboutstep')) && /NX imports it as a faceted or sewn solid/.test(await p.textContent('#aboutstep')));
       check('file input accepts .stl; STL units default mm', /\.stl/.test(await p.getAttribute('#file', 'accept')) && await p.inputValue('#stlunit') === 'mm');
       if (CUSTOM) { await role(+process.env.HUB - 1, 'hub'); await role(+process.env.BND - 1, 'boundary'); }

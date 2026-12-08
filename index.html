@@ -9,31 +9,42 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><b>Rotating Assembly Balancer</b> <small id="ver">0.2.0-alpha.7</small><span id="status">Drop STEP files to start</span></header>
+<header><b>Rotating Assembly Balancer</b> <small id="ver">0.2.0-alpha.8</small><span id="status">Drop STEP files to start</span></header>
 <main>
 <aside id="panel">
-  <section>
-    <h2>1 · Import</h2>
+  <section id="s-import">
+    <h2 id="imph2">1 · Import</h2>
+    <div id="filechip" class="filechip" hidden><span class="nm" id="fcname"></span><span class="meta" id="fcmeta"></span><button id="fcnotes" class="notes" hidden title="Show or hide the import notes"></button><span class="grow"></span><button id="fcreplace" class="lnk" title="Import another STEP / STL / session file">Replace file…</button></div>
     <label id="drop" class="drop">Drop STEP (.stp/.step), STL (.stl) or session .json here, or <u>browse</u>
       <input id="file" type="file" accept=".stp,.step,.stl,.json" multiple hidden></label>
     <div id="job" class="card info" hidden><span id="jobmsg"></span> <button id="cancel">Cancel</button></div>
     <div id="cards"></div>
-    <div class="row"><label title="accurate = two tessellations + Richardson extrapolation">Mass props <select id="quality"><option value="accurate" selected>accurate (2-pass)</option><option value="fast">fast</option></select></label>
+    <div class="row" id="impopts"><label title="accurate = two tessellations + Richardson extrapolation">Mass props <select id="quality"><option value="accurate" selected>accurate (2-pass)</option><option value="fast">fast</option></select></label>
       <label>Default <select id="defrho"><option value="7850">Steel 7850</option><option value="2700">Aluminium 2700</option><option value="7200">Cast iron 7200</option><option value="8900">Copper 8900</option></select> kg/m³</label>
       <label title="Length unit of STL files (STL carries none)">STL units <select id="stlunit"><option value="mm" selected>mm</option><option value="cm">cm</option><option value="m">m</option><option value="in">inch</option></select></label></div>
-    <table id="bodies" title="Click a row (or a body in the 3-D view) to select it; Ctrl/⌘-click to add or remove, Shift-click a range; Esc deselects"><thead><tr><th></th><th>Body</th><th title="Balance role: Hub (one), Boundary (one), Counterweight (existing, any number), Ignore; and material preset">Role / material</th><th>ρ kg/m³</th><th>Mass g</th></tr></thead><tbody></tbody></table>
+    <button id="startbal" class="startbal" hidden title="Walk through the balance set-up one step at a time (all controls stay available)">Start Balance</button>
+    <div id="guide" class="g-card" hidden></div>
+    <h3 id="partsh" class="partsh" hidden>Parts <span class="cnt" id="partscnt"></span><span class="sub" id="sortcap"></span></h3>
+    <table id="bodies" title="Click a row (or a body in the 3-D view) to select it; Ctrl/⌘-click to add or remove, Shift-click a range; Esc deselects"><thead><tr><th></th><th data-sort="name" title="Sort by body name">Body<i class="sa"></i></th><th data-sort="role" title="Balance role: Hub (one), Boundary (one), Counterweight (existing, any number), Ignore; and material preset. Click to sort by role">Role / material<i class="sa"></i></th><th data-sort="rho" title="Sort by density">ρ kg/m³<i class="sa"></i></th><th data-sort="mass" title="Sort by mass">Mass g<i class="sa"></i></th></tr></thead><tbody></tbody></table>
     <div class="row cgrow"><button id="calcg">Calculate CG</button><div id="cgout" class="hint">Select one or more bodies (Ctrl-click or Shift-click to add), then Calculate CG.</div></div>
   </section>
-  <section>
+  <section id="s-axis">
     <h2>2 · Spin axis &amp; residuals</h2>
-    <div class="row"><label>Axis <select id="axis"></select></label>
-      <span class="picks" title="Pick the spin axis in the 3-D view">Vector <button data-pick="cyl" title="Axis of a cylindrical face (also sets the point)">cylinder</button><button data-pick="loop" title="Normal through the centre of a circular edge (also sets the point)">circle edge</button><button data-pick="nrm" title="Normal of a planar face (keeps the point)">plane normal</button><button data-pick="pts" title="Line through two picked points">2 points</button></span></div>
-    <div class="row"><span class="picks" title="Set only the axis point">Point <button data-pick="pt" title="Click a spot on the model (keeps the direction)">pick on model</button><button id="ptcg" title="Snap the axis point to the CG of the selected bodies (keeps the direction)">CG of selection</button></span></div>
+    <div class="row"><label>Axis <select id="axis"></select></label> <button id="pickbtn" class="fold-btn" data-fold="pickmenu" aria-expanded="false" title="Pick the spin axis (or its point) in the 3-D view">Pick in 3-D ▾</button></div>
+    <details class="fold plain" id="pickmenu"><summary class="vh">Pick in 3-D</summary>
+    <div class="row"><span class="picks" title="Pick the spin axis in the 3-D view">Vector <button data-pick="cyl" title="Axis of a cylindrical face (also sets the point)">cylinder</button><button data-pick="loop" title="Normal through the centre of a circular edge (also sets the point)">circle edge</button><button data-pick="nrm" title="Normal of a planar face (keeps the point)">plane normal</button><button data-pick="pts" title="Line through two picked points">2 points</button></span></div>
+    <div class="row"><span class="picks" title="Set only the axis point">Point <button data-pick="pt" title="Click a spot on the model (keeps the direction)">pick on model</button><button id="ptcg" title="Snap the axis point to the CG of the selected bodies (keeps the direction)">CG of selection</button></span></div></details>
+    <div class="row axline"><span id="axline" class="hint"></span> <button class="ibtn fold-btn" data-fold="axnums" aria-expanded="false" title="Type the axis point and direction"><i>i</i>axis numbers</button></div>
+    <details class="fold plain" id="axnums"><summary class="vh">Axis numbers</summary>
     <div class="row axin"><label title="A point on the spin axis (world mm); axial positions are measured from it">Point <input id="ox" type="number" value="0" step="any"><input id="oy" type="number" value="0" step="any"><input id="oz" type="number" value="0" step="any"></label>
       <label title="Axis direction (world). Applied as a unit vector; the boxes keep the values as typed.">Dir <input id="dx" type="number" value="0" step="any"><input id="dy" type="number" value="0" step="any"><input id="dz" type="number" value="1" step="any"> <span id="dhat" class="hint" title="Unit direction used for computation"></span></label></div>
+    </details>
     <div id="axmsg" class="hint"></div>
-    <div id="resid" class="resid"></div>
+    <div class="sumcard" id="residsum"></div>
+    <div class="row axline"><span id="eline" class="hint"></span> <button class="ibtn" id="allnum" aria-expanded="false" aria-controls="residpop" title="All residual numbers (parts and + tools)"><i>i</i>all numbers</button></div>
+    <div id="residpop" class="pop" hidden role="dialog" aria-label="Residuals — all numbers"><h4>Residuals — all numbers <button class="x" data-popclose title="Close">×</button></h4><div id="resid" class="resid"></div><p class="why" id="residwhy"></p></div>
   </section>
+  <details class="fold" id="balancefold"><summary class="coll"><b>Hub static balance</b> <span class="w">drive pin · orbiting load · RPM · tolerance · hub mesh · check</span></summary>
   <section id="balance">
     <h2>2b · Hub static balance</h2>
     <div class="row"><label title="Material of the counterweight the generator adds; defaults to the hub's material">Added material <select id="added"></select></label><input id="addedrho" type="number" step="any" min="0" placeholder="kg/m³" hidden title="Custom density, kg/m³"> <span id="addedinfo" class="hint"></span></div>
@@ -51,6 +62,8 @@
     <div class="row"><button id="contain" title="Check that every existing counterweight body lies inside the Boundary (runs in a worker)">Check containment</button> <span id="containmsg" class="hint"></span></div>
     <div id="cjob" class="card info" hidden><span id="cjobmsg"></span> <button id="ccancel">Cancel</button></div>
   </section>
+  </details>
+  <details class="fold" id="generatefold"><summary class="coll"><b>Generate counterweight</b> <span class="w">added material · axial band · cell · leftover tolerance · export</span></summary>
   <section id="generate">
     <h2>2c · Generate counterweight</h2>
     <p class="hint">Adds one connected piece of the added material, touching the hub, inside the Boundary and the axial band, that cancels hub + orbiting load (static).</p>
@@ -68,6 +81,9 @@
       <label id="exphubl" title="STEP only: also write the hub (its tessellation) as a separate body"><input id="exphub" type="checkbox"> with hub</label> <button id="genexport">Export piece</button> <span id="expmsg" class="hint"></span></div>
     <div id="xjob" class="card info" hidden><span id="xjobmsg"></span> <progress id="xprog" max="1" value="0"></progress> <button id="xcancel">Cancel</button></div>
   </section>
+  </details>
+  <details class="fold" id="advanced"><summary class="adv"><b>Advanced</b> <span class="what">import options · tools · optimiser · body table · export · about</span></summary>
+  <section id="advimport" hidden><h2>Import options</h2></section>
   <section>
     <h2>Body table (compare with NX Measure Bodies)</h2>
     <div class="row"><button id="copytable" title="Copy as tab-separated text with a header row (pastes into Excel)">Copy table</button> <span id="copymsg" class="hint"></span></div>
@@ -99,10 +115,19 @@
       <p class="hint">STL import: binary or ASCII, up to 256 MB / 5 M triangles, parsed in a worker; choose the STL units (default mm). An imported STL gets the Counterweight (existing) role and the added-material density, so a re-imported piece is checked in check mode.</p>
     </details>
   </section>
+  </details>
   <footer>Client-side only — files never leave this browser. <a href="THIRD_PARTY.md">Licenses</a> · <a href="https://github.com/kovacsv/occt-import-js">occt-import-js source</a></footer>
 </aside>
 <div id="view"></div>
 </main>
+<div id="bodypop" class="pop" hidden role="dialog" aria-label="Body details"></div>
+<div id="reqmodal" class="scrim" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="reqtitle">
+  <h2 id="reqtitle">Before you start</h2>
+  <div class="lead"><b>Set the masses first.</b> Check each part's density, or type its mass, in the parts list.</div>
+  <div>Balancing needs:</div>
+  <ul id="reqlist"><li><span class="bl">•</span><span>Densities or masses <small>for every part</small></span></li><li><span class="bl">•</span><span>Spin axis</span></li><li><span class="bl">•</span><span>Hub <small>the rotor to balance</small></span></li><li><span class="bl">•</span><span>Boundary <small>the counterweight must stay inside it</small></span></li><li><span class="bl">•</span><span>Drive pin <small>if the assembly has one</small></span></li></ul>
+  <div class="btns"><button id="reqcancel">Cancel</button><button id="reqgo" class="primary">Continue</button></div>
+</div></div>
 <script type="module" src="src/app.js"></script>
 </body>
 </html>

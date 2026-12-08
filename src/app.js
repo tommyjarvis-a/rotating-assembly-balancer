@@ -18,22 +18,24 @@ import { containTol } from './contain.js';
 import { meshMoments } from './mass.js';
 import { safeName } from './mesh-export.js';
 import { GEN_SESSION_MAX, packGenerated, unpackGenerated, genDefaultTol } from './gen-session.js';
+import { createUI, sortOrder, bodyInfoHtml } from './ui.js';
 
-const VERSION = '0.2.0-alpha.7', $ = s => document.querySelector(s);
+const VERSION = '0.2.0-alpha.8', $ = s => document.querySelector(s);
 // Without WebGL (blocked, no GPU and no software fallback) everything but the 3-D view still works.
 let view; try { view = createView($('#view')); } catch (e) {
   view = new Proxy({}, { get: () => () => null }); queueMicrotask(() => card('err', `<b>3-D view unavailable</b>: WebGL could not start (${esc(e.message)}). Mass properties, balancing and export still work; enable hardware acceleration in the browser settings for the view.`));
 }
-const st = { bodies: [], tools: [], last: null, undo: null, sel: -1, sels: [], axis: { p: [0, 0, 0], d: [0, 0, 1], src: 'Z' }, pick: null, cg: null, bal: BALANCE_DEFAULT(), check: null, gen: null };
+const st = { bodies: [], tools: [], last: null, undo: null, sel: -1, sels: [], axis: { p: [0, 0, 0], d: [0, 0, 1], src: 'Z' }, pick: null, cg: null, bal: BALANCE_DEFAULT(), check: null, gen: null, order: [], ui: { sort: null, file: null } };
 const fmt = (v, d = 3) => Math.abs(v) >= 1e5 || (v && Math.abs(v) < 1e-3) ? v.toExponential(d - 1) : (+v.toFixed(d)).toString();
 const status = s => $('#status').textContent = s;
+let ui = null; // src/ui.js (0.2.0-alpha.8), created after the module's functions
 
 // ---------- STEP import: one module worker per file (occt-import-js WASM, meshing, mass properties) ----------
 const WASM_URL = new URL('../vendor/occt-import-js/occt-import-js.wasm', import.meta.url), TIMEOUT_S = +new URLSearchParams(location.search).get('timeout') || 180; // ?timeout=s for testing
 let wasmP, job = null;
 const compileWasm = () => wasmP ??= (WebAssembly.compileStreaming ? WebAssembly.compileStreaming(fetch(WASM_URL)) : fetch(WASM_URL).then(r => r.arrayBuffer()).then(b => WebAssembly.compile(b)))
   .catch(e => { wasmP = null; throw e; });
-function card(kind, html) { const el = $('#cards'), d = document.createElement('div'); d.className = 'card ' + kind; d.innerHTML = html + ' <button class="x" title="Dismiss">✕</button>'; d.querySelector('.x').onclick = () => d.remove(); el.append(d); }
+function card(kind, html) { const el = $('#cards'), d = document.createElement('div'); d.className = 'card ' + kind; d.innerHTML = html + ' <button class="x" title="Dismiss">✕</button>'; d.querySelector('.x').onclick = () => d.remove(); el.append(d); if (/\berr\b/.test(kind)) el.classList.remove('folded'); }
 function runImport(f, buf) {
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('./import-worker.js', import.meta.url), { type: 'module' }), t0 = performance.now();
@@ -104,7 +106,7 @@ async function loadFiles(files) {
       uniqueNames(r.bodies, st.bodies); st.bodies.push(...r.bodies); if (gb) st.bodies.push(gb);
       for (const w of r.warn) card('warn', `${esc(f.name)}: ${esc(w)}`);
       for (const w of r.info) card('info quiet', `${esc(f.name)}: ${esc(w)}`);
-      const nrem = r.bodies.filter(b => b.sign < 0).length, s = r.stats;
+      const nrem = r.bodies.filter(b => b.sign < 0).length, s = r.stats; st.ui.file = { name: f.name, n: r.bodies.length, tris: s.tris };
       status(`${f.name}: ${r.bodies.length} bodies · ${s.mode} · ${(s.tris / 1e3).toFixed(0)}k triangles · ${(s.ms / 1000).toFixed(1)} s` + (nrem ? ` (${nrem} REMOVE_ solid${nrem > 1 ? 's' : ''} counted as material removal, negative mass)` : ''));
     }
   } finally { busy = false; }
@@ -112,6 +114,7 @@ async function loadFiles(files) {
   if (!loadedSession) { st.sel = -1; st.sels = []; }
   view.setBodies(st.bodies); view.setRoles(viewRoles()); if (!loadedSession) view.fit(); renderBodies(); renderAxis(); renderBalanceInputs(); update();
   if (loadedSession) { view.select(st.sels); renderCG(); }
+  ui?.loaded(); // 0.2.0-alpha.8: file chip + Start Balance (the guide does not start by itself)
 }
 
 // ---------- state → numbers ----------
@@ -167,11 +170,17 @@ function update() {
     row('Mass', fmt(r0.m), fmt(r1.m), 'g') +
     (tp ? row(`Plane A ${an.n[0] === 'u' ? 'w' : 'z'}=${fmt(sp[0], 1)}`, '', fmt(Math.hypot(...tp.U1)), 'g·mm') + row(`Plane B ${an.n[0] === 'u' ? 'w' : 'z'}=${fmt(sp[1], 1)}`, '', fmt(Math.hypot(...tp.U2)), 'g·mm') : '');
   if (an.n[0] === 'u') $('#resid').innerHTML += `<span class="note">u/v/w in world: u ${vec(an.u)} · v ${vec(an.v)} · w (axis) ${vec(an.w)}</span>`;
+  // 0.2.0-alpha.8: short readout (headline numbers); every number above stays in #resid behind "all numbers"
+  const rr = st.tools.some(valid) ? r1 : r0, tl = st.tools.some(valid) ? ' <small>+ tools</small>' : '';
+  $('#residsum').innerHTML = `<div class="kv"><div class="k">Static |U|${tl}</div><div class="v" id="sumU">${fmt(rr.Umag)} <small>g·mm</small></div></div><div class="kv"><div class="k">Couple |C|${tl}</div><div class="v" id="sumC">${fmt(rr.Cmag)} <small>g·mm²</small></div></div><div class="kv"><div class="k">Mass${tl}</div><div class="v" id="sumM">${fmt(rr.m)} <small>g</small></div></div>`;
+  $('#eline').textContent = `e = |U|/m = ${fmt(rr.e * 1000)} µm`;
+  $('#axline').textContent = `through ${vec(st.axis.p)} · û ${vec(st.axis.d)}`;
+  $('#residwhy').textContent = `Axis through ${vec(st.axis.p)} along û ${vec(st.axis.d)}. U = static, C = couple; "+ tools" adds the correction tools (${st.tools.filter(valid).length || 'none yet'}).`;
   view.setTools(st.tools.filter(valid));
   const com = tot.m ? tot.M1.map(v => v / tot.m) : [0, 0, 0];
   view.setMarks(r1, fr, com, sp);
   $('#dhat').textContent = `û (${st.axis.d.map(v => fmt(v, 5)).join(', ')})`;
-  touchCG(); renderBalance(fr, sp);
+  touchCG(); renderBalance(fr, sp); ui?.refresh();
   return { fr, base, r0, r1, sp };
 }
 
@@ -181,11 +190,16 @@ const viewRoles = () => st.bodies.map(b => b.generated && roleOf(b) === 'cw' ? '
 const roleBadge = b => { const r = ROLES.find(x => x.id === roleOf(b)); return r?.short ? ` <span class="rb ${r.id}" title="${r.title}">${r.short}</span>` : ''; };
 const roleSel = (b, i) => `<select data-role="${i}" title="Balance role">${ROLES.map(r => `<option value="${r.id}" ${roleOf(b) === r.id ? 'selected' : ''} title="${r.title}">${r.label}</option>`).join('')}</select>`;
 const matSel = (b, i) => { const id = b.mat ?? materialId(b.rho); return `<select data-mat="${i}" title="Material preset (sets the density)">${MATERIALS.map(m => `<option value="${m.id}" ${id === m.id ? 'selected' : ''}>${m.name}</option>`).join('')}<option value="${CUSTOM}" ${id === CUSTOM ? 'selected' : ''}>Custom${id === CUSTOM ? ' ' + +gcc(b.rho).toPrecision(5) : ''}</option></select>`; };
+// 0.2.0-alpha.8: compact 18 px rows (alpha.7: 54 px), sortable from the headers, role + material side by side; the
+// details that were printed in the row (source, V, ± CoM, mesh, open edges, role badge) are behind the ⓘ popover. The
+// source line stays in the row's DOM (hidden), so the content is unchanged.
+const openTxt = b => b.unreliable ? `${b.open} open/non-manifold edges (${pct(b.frac)} of edges), volume closure error ${fmt(b.eps, 2)}: mesh not closed, mass properties unreliable` : b.open ? `${b.open} open/non-manifold edges (${pct(b.frac)} of edges) but the mesh closes (volume closure error ${fmt(b.eps, 2)} ≤ 1e-4): mass properties OK` : '';
 function renderBodies() {
-  $('#bodies tbody').innerHTML = st.bodies.map((b, i) => `<tr data-row="${i}" class="${st.sels.includes(i) ? 'sel' : ''}${roleOf(b) ? ' role-' + roleOf(b) : ''}"><td><input type="checkbox" data-on="${i}" ${b.on ? 'checked' : ''}></td>
-    <td>${esc(b.name)}${b.unreliable ? ` <span class="bad" title="${b.open} open/non-manifold edges (${pct(b.frac)} of edges), volume closure error ${fmt(b.eps, 2)}: mesh not closed, mass properties unreliable">⚠</span>` : b.open ? ` <span class="note" title="${b.open} open/non-manifold edges (${pct(b.frac)} of edges) but the mesh closes (volume closure error ${fmt(b.eps, 2)} ≤ 1e-4): mass properties OK">ⓘ</span>` : ''}${roleBadge(b)}<div class="src" data-src="${i}">${srcText(b)}</div></td>
-    <td class="rm">${roleSel(b, i)}${matSel(b, i)}</td><td><input type="number" step="any" data-rho="${i}" value="${esc(b.rho)}"></td><td data-mass="${i}">${roleOf(b) === 'boundary' ? '<span class="hint" title="Boundary: a region, not material">region</span>' : fmt(bmass(b))}</td></tr>`).join('');
-  view.setRoles(viewRoles()); renderNX();
+  st.order = sortOrder(st.bodies, st.ui.sort, { bmass, roleOf, label: r => ROLES.find(x => x.id === r)?.label ?? '' });
+  $('#bodies tbody').innerHTML = st.order.map(i => { const b = st.bodies[i]; return `<tr data-row="${i}" class="${st.sels.includes(i) ? 'sel' : ''}${roleOf(b) ? ' role-' + roleOf(b) : ''}"><td><input type="checkbox" data-on="${i}" ${b.on ? 'checked' : ''} aria-label="Show ${esc(b.name)}"></td>
+    <td title="${esc(b.name)}"><div class="nmc"><span class="n">${esc(b.name)}</span><button class="ib${b.unreliable ? ' warn' : ''}" data-info="${i}" aria-label="Details for ${esc(b.name)}" aria-expanded="false" title="${b.unreliable ? 'Mesh not closed — mass properties unreliable. ' : ''}Details: volume, density, CG, tolerance, mesh">i</button>${b.unreliable ? `<span class="wmark" title="${openTxt(b)}">⚠</span>` : ''}</div><div class="src" data-src="${i}">${srcText(b)}</div></td>
+    <td class="rm"><div class="rmw">${roleSel(b, i)}${matSel(b, i)}</div></td><td><input type="number" step="any" data-rho="${i}" value="${esc(b.rho)}" aria-label="Density of ${esc(b.name)}, kg/m³"></td><td data-mass="${i}">${roleOf(b) === 'boundary' ? '<span class="hint" title="Boundary: a region, not material">region</span>' : fmt(bmass(b))}</td></tr>`; }).join('');
+  view.setRoles(viewRoles()); renderNX(); ui?.bodies();
 }
 function renderAxis() {
   $('#axis').innerHTML = ['X', 'Y', 'Z'].map(a => `<option>${a}</option>`).join('') + st.bodies.map((b, i) => `<option value="P${i}">${esc(b.name)} principal axis</option>`).join('') + '<option value="C">custom (point + direction)</option>';
@@ -195,7 +209,8 @@ function renderAxis() {
 function select(i, from, ev) {
   if (i < 0) { st.sel = -1; st.sels = []; }
   else if (ev && ev.shiftKey && st.sel >= 0) {
-    const a = Math.min(st.sel, i), b = Math.max(st.sel, i); st.sels = []; for (let k = a; k <= b; k++) st.sels.push(k); st.sel = i;
+    const o = st.order.length === st.bodies.length ? st.order : st.bodies.map((_, k) => k), ia = o.indexOf(st.sel), ib = o.indexOf(i); // the list's display order (sorted)
+    st.sels = o.slice(Math.min(ia, ib), Math.max(ia, ib) + 1); st.sel = i;
   } else if (ev && (ev.ctrlKey || ev.metaKey)) {
     const ix = st.sels.indexOf(i); if (ix >= 0) st.sels.splice(ix, 1); else st.sels.push(i);
     st.sel = st.sels.includes(i) ? i : (st.sels.at(-1) ?? -1);
@@ -203,7 +218,7 @@ function select(i, from, ev) {
   view.select(st.sels);
   document.querySelectorAll('#bodies tr[data-row]').forEach(r => r.classList.toggle('sel', st.sels.includes(+r.dataset.row)));
   if (i >= 0 && from === 'view') { document.querySelector(`#bodies tr[data-row="${i}"]`)?.scrollIntoView({ block: 'nearest' }); status(`Selected ${st.bodies[i].name}`); }
-  touchCG();
+  touchCG(); ui?.selected();
 }
 const PICK = { band: 'click a planar face square to the axis for the band start', cyl: 'click a cylindrical face', loop: 'click a face next to a circular edge (hole, boss, end face)', pts: 'click the first point', pt: 'click a spot on the model for the axis point', nrm: 'click a planar face for the axis direction', pin: 'click the drive pin\'s cylindrical face' };
 function pickUI() { document.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('on', b.dataset.pick === st.pick?.mode)); view.cursor(st.pick ? 'crosshair' : ''); }
@@ -228,7 +243,7 @@ function onPick(hit) {
     const ft = faceTris(b, hit.tri);
     if (pk.mode === 'nrm') { const r = fitPlane(b.pos, b.idx, ft.tris); if (r.error) return axmsg(r.error, true); return setAxis({ p: st.axis.p, d: canon(r.d) }, 'C', `normal of a planar face of ${b.name} (${ft.how}); point kept`); }
     const r = fitCylinderTris(b.pos, b.idx, ft.tris);
-    if (pk.mode === 'pin') { st.pick = null; pickUI(); if (r.error) return pinmsg(r.error + ` (${ft.how})`, true); setPin({ src: 'pick', p: r.p, d: r.d, r: r.r }, `pin cylinder of ${b.name} (${ft.how}): r = ${fmt(r.r, 4)} mm, fit RMS ${fmt(100 * r.rms, 2)} % of r`); return; }
+    if (pk.mode === 'pin') { st.pick = null; pickUI(); st.pinBody = hit.body; if (r.error) return pinmsg(r.error + ` (${ft.how})`, true); setPin({ src: 'pick', p: r.p, d: r.d, r: r.r }, `pin cylinder of ${b.name} (${ft.how}): r = ${fmt(r.r, 4)} mm, fit RMS ${fmt(100 * r.rms, 2)} % of r`); return; }
     if (r.error) return axmsg(r.error + (ft.how === 'mesh region' ? ' (no B-rep face ids; fitted a mesh region)' : ''), true);
     const t = hit.point.reduce((a, v, k) => a + (v - r.p[k]) * r.d[k], 0), p = r.p.map((v, k) => v + t * r.d[k]);
     return setAxis({ p, d: r.d }, 'C', `cylinder of ${b.name}: r = ${fmt(r.r, 4)} mm, fit RMS ${fmt(100 * r.rms, 2)} % of r${ft.how === 'mesh region' ? ' (mesh-region fit: no B-rep face ids)' : ''}`);
@@ -241,7 +256,7 @@ function onPick(hit) {
   setAxis({ p, d: r.d }, 'C', `${pk.mode === 'cyl' ? 'cylinder' : 'circular edge'} of ${b.name}: r = ${fmt(r.r, 4)} mm, fit RMS ${fmt(100 * r.rms, 2)} % of r`);
 }
 view.onClick((hit, e) => st.pick ? onPick(hit) : select(hit ? hit.body : -1, 'view', e));
-document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (st.pick) { st.pick = null; view.setPicks([]); pickUI(); axmsg('Pick cancelled'); } else select(-1); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (ui?.escape()) return; if (st.pick) { st.pick = null; view.setPicks([]); pickUI(); axmsg('Pick cancelled'); } else select(-1); });
 const LABEL = { h: 'h', x: 'x', y: 'y', z: 'z', rx: 'rx°', ry: 'ry°', rz: 'rz°', rho: 'ρ', r: 'r', ri: 'ri', ro: 'ro', a0: 'a0°', sweep: 'sw°', sc: 'scale' };
 function renderTools() {
   $('#tools').innerHTML = st.tools.map((t, i) => `<div class="tool" data-i="${i}">
@@ -302,7 +317,7 @@ $('#panel').addEventListener('focusout', e => { if (/^[od][xyz]$/.test(e.target.
 $('#panel').addEventListener('keydown', e => { if (e.key === 'Enter' && /^[od][xyz]$/.test(e.target.id)) typedAxis(); });
 $('#panel').addEventListener('click', e => {
   const el = e.target, row = el.closest('#bodies tr[data-row]');
-  if (row && !el.closest('input')) {
+  if (row && !el.closest('input') && !el.closest('.ib')) {
     const i = +row.dataset.row, mod = e.ctrlKey || e.metaKey || e.shiftKey;
     if (!mod && i === st.sel && st.sels.length === 1) select(-1, 'list', e); else select(i, 'list', e);
   }
@@ -836,6 +851,7 @@ const drop = $('#drop');
 ['dragleave', 'drop'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
 document.addEventListener('drop', e => loadFiles([...e.dataTransfer.files]).catch(err => status('Error: ' + err.message)));
 $('#file').addEventListener('change', e => loadFiles([...e.target.files]).catch(err => status('Error: ' + err.message)));
+ui = createUI({ st, $, esc, fmt, bmass, roleOf, ROLES, derive, select, startPick, update, view, status, pct, openTxt, srcText, roleBadge, axisFrame, materialName, materialId, renderBodies, renderBalanceInputs, roleIndex, pinNow, setAxis, PRESET, runGen: () => $('#gen').click() });
 renderAxis(); setAxis(st.axis, 'Z');
 renderBalanceInputs(); renderNX();
-window.rab = { safeName, st, view, nxTSV, balanceState, genKey }; // test hook (tools/ui-smoke.cjs)
+window.rab = { safeName, st, view, nxTSV, balanceState, genKey, ui }; // test hook (tools/ui-smoke.cjs)

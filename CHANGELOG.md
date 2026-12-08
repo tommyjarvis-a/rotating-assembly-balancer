@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.2.0-alpha.8 — 2026-12-08 (alpha)
+
+UI cleanup and guided setup (work order `rab-ui-cleanup`, approved mockups 00–09). The light look is kept and every
+control and element id from alpha.7 is still there. The counterweight shape, mesh budget and CAD-tolerance floor are
+unchanged.
+- **Import**: after import the drop zone becomes a file chip (name · bodies · triangles · import notes · Replace file…).
+  Import options move under Advanced.
+- **Parts list**: same columns and content, but rows are 18 px instead of 54. Role and material sit side by side.
+  Click the Body, Role / material, ρ or Mass header to sort (click again to reverse). A caption shows the sort. Ties
+  keep file order, and a Boundary ("region") sorts last by mass. The detail line that used to be printed in each row is
+  in a round ⓘ popover beside the name, which opens on hover/focus or stays open on click; Esc, × or a click outside
+  closes it. It shows volume ±, density source, mass, CG, CoM uncertainty and why, mesh, deflection/passes, mesh check,
+  the source line and the role badge. ⚠ stays in the row for an unreliable mesh.
+- **Spin axis & residuals**: axis select plus one "Pick in 3-D ▾" menu, one line for the axis with an "axis numbers"
+  button for the point/direction boxes, three headline numbers (|U|, |C|, mass) and e, with an "all numbers" popover
+  for the full parts / + tools residual table.
+- **Folds**: Hub static balance, Generate counterweight and Advanced (import options, tools, optimiser, body table,
+  export, about) are collapsed rows, and nothing was removed.
+- **Start Balance**: a large button after import. The guide does not start by itself. The button opens a requirements
+  popup ("Set the masses first"; densities or masses, spin axis, hub, boundary, drive pin if any). Cancel (or Esc /
+  outside click) closes it and leaves the model as it is. Continue starts a 5-step guide: rotor & counterweights →
+  drive pin → spin axis → boundary → generate. Every step has "Skip guide — use all controls", which opens all the
+  folds. The guide only drives the existing controls (role selects, pin pick / typed pin, axis presets and picks,
+  Generate). After it finishes or is skipped, the button still reads "Start Balance".
+- Tests: `test/ui-alpha8.test.mjs` (sort order, popover content and escaping) and `tools/ui-smoke-alpha8.cjs` (compact
+  rows, sort, popovers, Start Balance / popup / guide / Skip on every step, boundary "region", all alpha.7 ids
+  present, no CSP violations). The older smokes open the folds before driving the full control set. `ui-smoke-020` now
+  reads role markers from the role selects, because the row badge moved into the popover.
+
 ## 0.2.0-alpha.7 — 2026-12-08 (alpha)
 
 The four Lows (L21–L24) from the alpha.6 gate. The CAD-tolerance floor and the CAN'T RESOLVE label at the default

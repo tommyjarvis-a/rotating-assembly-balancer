@@ -12,6 +12,8 @@ const url = process.argv[2] || 'http://localhost:8765/', FX = path.join(__dirnam
   for (const name of (process.env.BROWSERS || 'chromium').split(',')) {
     const b = await pw[name].launch({ headless: !process.env.HEADED }), ctx = await b.newContext({ viewport: { width: 1500, height: 1000 }, acceptDownloads: true });
     const p = await ctx.newPage(), errs = [], res = [];
+    // 0.2.0-alpha.8: these smokes drive the full control set, so open the folds (Hub static balance, Generate, Advanced, axis numbers, Pick in 3-D)
+    await p.addInitScript(() => document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('details.fold').forEach(d => { d.open = true; })));
     p.on('pageerror', e => errs.push(e.message));
     await p.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI)); });
     const check = (label, ok, info = '') => { res.push(`${ok ? 'ok ' : 'FAIL'} ${label}${info ? ' — ' + info : ''}`); if (!ok) fail++; };
@@ -24,7 +26,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FX = path.join(__dirnam
     const hjobShown = () => p.evaluate(() => !document.querySelector('#hjob').hidden);
     try {
       await p.goto(url);
-      check('version 0.2.0-alpha.7 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.7');
+      check('version 0.2.0-alpha.8 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.8');
       check('Hub mesh select: Fine (default) and Fast (coarse)', await p.inputValue('#hubmesh') === 'fine' && (await p.locator('#hubmesh option').allTextContents()).join('|') === 'Fine (default, slower)|Fast (coarse)');
       let t0 = Date.now(); await load(CUSTOM ? process.env.STP : FX); const tImp = (Date.now() - t0) / 1000;
       if (CUSTOM) {
@@ -51,7 +53,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FX = path.join(__dirnam
         await p.selectOption('#hubmesh', 'fast');
         const [dl] = await Promise.all([p.waitForEvent('download'), p.click('[data-exp="json"]')]);
         const sess = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-        check('session saves hubMesh', sess.balance.hubMesh === 'fast' && sess.version === '0.2.0-alpha.7', sess.balance.hubMesh);
+        check('session saves hubMesh', sess.balance.hubMesh === 'fast' && sess.version === '0.2.0-alpha.8', sess.balance.hubMesh);
         await p.selectOption('#hubmesh', 'fine'); const f1 = path.join(tmp, 's1.json'); fs.writeFileSync(f1, JSON.stringify(sess));
         await p.setInputFiles('#file', f1); await p.waitForTimeout(500);
         check('session restore applies Fast', await p.inputValue('#hubmesh') === 'fast' && (await hub()).isImport);

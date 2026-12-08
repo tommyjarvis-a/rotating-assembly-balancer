@@ -13,6 +13,8 @@ const MAX_GAP = +(process.env.MAX_GAP || 1500), LIMIT = +(process.env.TIME_LIMIT
     const b = await (name === 'msedge' ? pw.chromium.launch({ channel: 'msedge', headless: !process.env.HEADED, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }) : pw[name].launch({ headless: !process.env.HEADED }));
     for (const f of files) {
       const p = await b.newPage(), errs = [];
+      // 0.2.0-alpha.8: these smokes drive the full control set, so open the folds (Hub static balance, Generate, Advanced, axis numbers, Pick in 3-D)
+      await p.addInitScript(() => document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('details.fold').forEach(d => { d.open = true; })));
       p.on('pageerror', e => errs.push(e.message)); p.on('crash', () => errs.push('page crashed'));
       await p.addInitScript(() => { window.__hb = { gap: 0, last: 0, on: false }; const t = n => { if (__hb.on && __hb.last) __hb.gap = Math.max(__hb.gap, n - __hb.last); __hb.last = n; requestAnimationFrame(t); }; requestAnimationFrame(t); });
       await p.goto(url); await p.waitForTimeout(800);

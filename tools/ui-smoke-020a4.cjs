@@ -12,6 +12,8 @@ const LONG_MAX = +(process.env.LONG_MAX || 100);
     const b = await pw[name].launch({ headless: !process.env.HEADED }), ctx = await b.newContext({ viewport: { width: 1500, height: 1000 }, acceptDownloads: true });
     await ctx.addInitScript(() => { window.__lt = []; try { new PerformanceObserver(l => { for (const e of l.getEntries()) window.__lt.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch (e) { window.__lt = null; } });
     const p = await ctx.newPage(), errs = [], res = [];
+    // 0.2.0-alpha.8: these smokes drive the full control set, so open the folds (Hub static balance, Generate, Advanced, axis numbers, Pick in 3-D)
+    await p.addInitScript(() => document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('details.fold').forEach(d => { d.open = true; })));
     p.on('pageerror', e => errs.push(e.message));
     const check = (label, ok, info = '') => { res.push(`${ok ? 'ok ' : 'FAIL'} ${label}${info ? ' — ' + info : ''}`); if (!ok) fail++; };
     const idx = n => p.evaluate(n => rab.st.bodies.findIndex(b => b.name === n), n);
@@ -24,7 +26,7 @@ const LONG_MAX = +(process.env.LONG_MAX || 100);
     const txt = s => p.evaluate(s => document.querySelector(s)?.textContent ?? null, s);
     try {
       await p.goto(url); await load(FIX);
-      check('version 0.2.0-alpha.7 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.7');
+      check('version 0.2.0-alpha.8 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.8');
       await role('hub', 'hub'); await role('boundary', 'boundary'); await role('scroll', 'ignore'); await role('pin', 'ignore');
       await commit('#pine', 6); await commit('#pinang', 90); await p.selectOption('#load', 'b' + await idx('scroll'));
       await p.evaluate(() => rab.view.renderLoop(false)); await lt();

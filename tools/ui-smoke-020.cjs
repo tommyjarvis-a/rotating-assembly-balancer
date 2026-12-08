@@ -10,6 +10,8 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
     const b = await pw[name].launch({ headless: !process.env.HEADED }), ctx = await b.newContext({ viewport: { width: 1500, height: 1000 }, acceptDownloads: true });
     if (name === 'chromium') await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(url).origin });
     const p = await ctx.newPage(), errs = [], res = [];
+    // 0.2.0-alpha.8: these smokes drive the full control set, so open the folds (Hub static balance, Generate, Advanced, axis numbers, Pick in 3-D)
+    await p.addInitScript(() => document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('details.fold').forEach(d => { d.open = true; })));
     p.on('pageerror', e => errs.push(e.message));
     const check = (label, ok, info = '') => { res.push(`${ok ? 'ok ' : 'FAIL'} ${label}${info ? ' — ' + info : ''}`); if (!ok) fail++; };
     const idx = n => p.evaluate(n => rab.st.bodies.findIndex(b => b.name === n), n);
@@ -21,15 +23,15 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
     const load = async files => { await p.setInputFiles('#file', files); await p.waitForFunction(() => /bodies ·|Session loaded|failed/.test(document.querySelector('#status').textContent), null, { timeout: 60000 }); };
     try {
       await p.goto(url); await load(FIX);
-      check('version 0.2.0-alpha.7 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.7');
+      check('version 0.2.0-alpha.8 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.8');
       // ---- roles ----
       await role('hub', 'hub'); await role('boundary', 'boundary'); await role('cw_out', 'boundary');
       let s = await S(); const ib = await idx('boundary'), io = await idx('cw_out');
       check('picking a new Boundary clears the old one (single selection)', s.roles[ib] === '' && s.roles[io] === 'boundary', JSON.stringify(s.roles));
       await role('boundary', 'boundary'); await role('hub', 'hub'); await role('cw', 'cw'); await role('scroll', 'ignore');
       s = await S(); check('roles: one hub, one boundary, cw, ignore', s.roles.join() === ['hub', '', 'ignore', 'boundary', 'cw', ''].join(), s.roles.join());
-      const marks = await p.evaluate(() => ({ badges: [...document.querySelectorAll('#bodies .rb')].map(e => e.textContent), cls: [...document.querySelectorAll('#bodies tr[data-row]')].map(r => r.className), view: rab.view.roles() }));
-      check('role markers in the list and in the 3-D view', marks.badges.join() === 'HUB,IGN,BND,CW' && marks.cls.some(c => /role-hub/.test(c)) && marks.view[0] === 'hub', JSON.stringify(marks));
+      const marks = await p.evaluate(() => ({ badges: [...document.querySelectorAll('#bodies tr[data-row] select[data-role]')].map(e => e.value).filter(Boolean), cls: [...document.querySelectorAll('#bodies tr[data-row]')].map(r => r.className), view: rab.view.roles() }));
+      check('role markers in the list (role select + coloured row bar; alpha.8: the badge moved into the ⓘ popover) and in the 3-D view', marks.badges.join() === 'hub,ignore,boundary,cw' && marks.cls.some(c => /role-hub/.test(c)) && marks.view[0] === 'hub', JSON.stringify(marks));
       // ---- static readout ----
       s = await S(); check('hub static: CG offset 1.5 mm, angle 0°, |U| = m·offset', Math.abs(s.H.offset - 1.5) < 1e-4 && (s.H.ang < 0.01 || s.H.ang > 359.99) && Math.abs(s.H.mag - s.H.m * s.H.offset) < 1e-6, JSON.stringify(s.H));
       check('angle reference shown', /0° = \+u \(world 1, 0, 0\)/.test(await p.textContent('#angref')));
@@ -92,7 +94,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       // ---- session round trip ----
       const [dl] = await Promise.all([p.waitForEvent('download'), p.click('[data-exp="json"]')]);
       const sess = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-      check('session saves roles, materials and balance inputs', sess.version === '0.2.0-alpha.7' && sess.bodies.map(b => b.role).join() === 'hub,,ignore,boundary,cw,' && sess.balance.pin.src === 'typed' && sess.balance.load.kind === 'body' && sess.balance.rpm === 6000 && sess.balance.added.mode === 'custom', JSON.stringify(sess.balance));
+      check('session saves roles, materials and balance inputs', sess.version === '0.2.0-alpha.8' && sess.bodies.map(b => b.role).join() === 'hub,,ignore,boundary,cw,' && sess.balance.pin.src === 'typed' && sess.balance.load.kind === 'body' && sess.balance.rpm === 6000 && sess.balance.added.mode === 'custom', JSON.stringify(sess.balance));
       const before = await S(), f1 = path.join(os.tmpdir(), 'rab-020-session.json'), f2 = path.join(os.tmpdir(), 'rab-020-legacy.json');
       fs.writeFileSync(f1, JSON.stringify(sess));
       const legacy = { ...sess, version: '0.1.8-alpha', bodies: sess.bodies.map(({ role, mat, ...b }) => b) }; delete legacy.balance; fs.writeFileSync(f2, JSON.stringify(legacy));

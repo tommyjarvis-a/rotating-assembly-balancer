@@ -15,6 +15,8 @@ const TILT = { rx: 25, ry: -10, rz: 15 }, O = [5, -3, 8];
   for (const name of (process.env.BROWSERS || 'chromium,webkit').split(',')) {
     const b = await (name === 'msedge' ? pw.chromium.launch({ channel: 'msedge', headless: !process.env.HEADED, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }) : pw[name].launch({ headless: !process.env.HEADED })), ctx = await b.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2, acceptDownloads: true });
     const p = await ctx.newPage(), errs = [], res = [];
+    // 0.2.0-alpha.8: these smokes drive the full control set, so open the folds (Hub static balance, Generate, Advanced, axis numbers, Pick in 3-D)
+    await p.addInitScript(() => document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('details.fold').forEach(d => { d.open = true; })));
     p.on('pageerror', e => errs.push(e.message));
     const check = (label, ok, info = '') => { res.push(`${ok ? 'ok ' : 'FAIL'} ${label}${info ? ' — ' + info : ''}`); if (!ok) fail++; };
     const st = () => p.evaluate(() => JSON.parse(JSON.stringify({ sel: rab.st.sel, axis: rab.st.axis, msg: document.querySelector('#axmsg').textContent, last: rab.st.last, names: rab.st.bodies.map(b => b.name) })));

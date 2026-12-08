@@ -183,6 +183,9 @@ Both accept `BROWSERS=chromium,webkit,msedge` (msedge = installed Microsoft Edge
   re-import of each as a Counterweight (existing) with volume / mass / CG matching and check mode PASS, STL guards,
   hostile STL names, About note, no CSP violations. `STP=/path/file.stp HUB=n BND=m [CHKTOL=g·mm]` runs it on any local file
   (1-based body rows); downloads go to a temp dir, nothing is written into the repo.
+- `tools/ui-smoke-alpha8.cjs` (0.2.0-alpha.8): compact 18 px parts list, header sort, ⓘ body popover, "all numbers"
+  residual popover, Start Balance → requirements popup (Continue / Cancel) → 5-step guide with Skip on every step,
+  boundary "region", every alpha.7 control id still present.
 
 ## Size, dependencies, token/code efficiency
 
@@ -198,7 +201,7 @@ Both accept `BROWSERS=chromium,webkit,msedge` (msedge = installed Microsoft Edge
 - All mass properties are kept as additive raw moments (m, ∫r dm, ∫rrᵀ dm), so assemblies, tools, removal and
   axis changes are sums and one frame transform — the optimiser evaluates thousands of candidates per second
   without remeshing. Tool meshes are only for display.
-- One small module per concern (`mass`, `imbalance`, `tools`, `nm`, `optimize`, `step-export`, `mesh-export`, `stl`, `step-meta`, `fit`, `view`,
+- One small module per concern (`mass`, `imbalance`, `tools`, `nm`, `optimize`, `step-export`, `mesh-export`, `stl`, `step-meta`, `fit`, `view`, `ui`,
   `app`) to keep future edits and reviews cheap.
 
 ## Counterweight setup (0.2.0-alpha.1, slice 1)
@@ -290,7 +293,12 @@ shift of the whole body (scales with mass), where the measured gap errors were s
 measured error (NX hub, fine mesh: ± 0.050 g·mm vs 0.0137 measured). A Generate queued behind the hub re-mesh can be
 cancelled from the generator card (the re-mesh continues).
 
-## Limitations (0.2.0-alpha.7)
+0.2.0-alpha.8: UI cleanup. A compact sortable parts list with ⓘ detail popovers, a shorter spin axis & residuals
+block, collapsed Hub static balance / Generate / Advanced folds, and a Start Balance button that opens a requirements
+popup and an optional 5-step guided setup (rotor & counterweights, drive pin, spin axis, boundary, generate). Every
+control is still available ("Skip guide — use all controls").
+
+## Limitations (0.2.0-alpha.8)
 
 - The generator is static only (one correction plane); the solver API (`correctionTarget` in `src/statics.js`) takes
   a list of correction planes for two-plane later. The orbiting
