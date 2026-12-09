@@ -31,6 +31,21 @@ Rotor use case (work order `rab-rotor-usecase`). For the general case, not for o
   only one counterweight clearance body, the static imbalance alone is corrected and the result says so.
   Runs in a worker with Cancel. The result lists mass, volume, m·r, size and material per piece and the leftover
   static |U| and couple |C|; no press angle is reported.
+- **Matched side counterweights, holes** (Steven, 2026-12-08 10:49–10:56 PM ET). CW space A and CW space B are one
+  disc each. The solver places each counterweight in its own disc: A and B have the **same inner diameter, outer
+  diameter and thickness**, and their axial positions, angular positions and start / end angles differ as needed
+  (`pairSectors`: every common band and thickness, largest first; every axial position in each disc; the lightest
+  pair that fits). Static and couple stay exactly corrected. Holes are read from each clearance body's B-rep faces
+  (`bodyHoles`): the **bore** (concave cylinder coaxial with the piece) is the no-go inner area and sets the inner
+  diameter (if the two discs' bores differ, both use the larger); a closed concave cylinder elsewhere is a **through
+  hole** (a rivet hole): it is *not* a keep-out — a piece may cover it, and then carries the same hole (cut as an exact
+  cylinder in the STEP export, shown in the preview) with its missing material taken out of the mass, the static
+  moment and the couple. A hole may not cross a piece's edge: it is either wholly inside with at least 1 mm of material
+  to the edge (`ROTOR.lig`) or clear of the piece. The swinglink crescent uses the same rules: its clearance may be
+  any shape that is cylindrical in character (steps, flats, pockets are no-go and stay excluded through the occupancy
+  grid); holes in it are optional and are carried when covered. The swinglink's small pivot is treated as locked.
+- Fix: the crescent's sector solve could miss a solution when the piece centre is off the pump axis (the piece's own
+  mass at the centre makes the moment non-monotonic in its span); it now takes the first span that reaches the target.
 - **Material per piece**: the crescent follows the Swinglink centre, the counterweights follow the Rotor; each can be
   set to a preset or a typed density.
 - **Shapes**: each piece is an annular sector (constant thickness, inner / outer radius, angular span). The voxel

@@ -55,7 +55,7 @@
     if (!f.IsDone()) throw new Error('fuse failed');
     const u = new oc.ShapeUpgrade_UnifySameDomain_2(f.Shape(), true, true, false); u.Build(); return u.Shape();
   }
-  // in: { pieces: [{ key, name, mesh: { V, T, F, NN, CN } }], swing: { steps: [latin1 STEP text], meshes: [{ V, T, F }], name },
+  // in: { pieces: [{ key, name, mesh: { V, T, F, NN, CN }, holes?: [{ p, d, r, h }] }], swing: { steps: [latin1 STEP text], meshes: [{ V, T, F }], name },
   //       joinTo: 'cres', product }. Returns { bytes, bodies: [{ name, status, check, props, byType? }], notes, faceTypes,
   //       counts: { manifoldSolid, faceted, advancedFace } }.
   function exportRotorStep(oc, input, opt) {
@@ -67,7 +67,15 @@
       const r = Pipe.runPart(oc, p.mesh, p.name, { shouldStop: stop });
       if (r.cancelled) return { cancelled: true };
       if (r.status !== 'solid') throw new Error(p.name + ': could not be rebuilt as a solid (' + (r.reason || r.status) + ')');
-      built[p.key] = { name: p.name, shape: r.shape, byType: r.summary.byType };
+      let shape = r.shape;
+      // carried through holes (rivet holes, holes of the clearance shape): cut as exact cylinders
+      for (const h of p.holes || []) {
+        const cyl = new oc.BRepPrimAPI_MakeCylinder_3(new oc.gp_Ax2_3(new oc.gp_Pnt_3(h.p[0], h.p[1], h.p[2]), new oc.gp_Dir_4(h.d[0], h.d[1], h.d[2])), h.r, h.h).Shape();
+        const c = new oc.BRepAlgoAPI_Cut_3(shape, cyl, pr(oc)); c.Build(pr(oc)); if (!c.IsDone()) throw new Error(p.name + ': hole cut failed');
+        const u = new oc.ShapeUpgrade_UnifySameDomain_2(c.Shape(), true, true, false); u.Build(); shape = u.Shape();
+      }
+      if ((p.holes || []).length && solidsOf(oc, shape).length !== 1) throw new Error(p.name + ': cutting the holes did not leave one solid');
+      built[p.key] = { name: p.name, shape, byType: r.summary.byType, holes: (p.holes || []).length };
     }
     let swing = null, swingFrom = null;
     if (input.swing) {

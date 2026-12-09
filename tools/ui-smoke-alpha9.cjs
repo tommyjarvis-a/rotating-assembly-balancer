@@ -27,21 +27,21 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       await p.waitForFunction(() => /bodies ·/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
       await p.waitForTimeout(300);
       const n0 = await p.evaluate(() => rab.st.bodies.length);
-      check('fixture imported (15 bodies)', n0 === 15, String(n0));
+      check('fixture imported (17 bodies)', n0 === 17, String(n0));
       // ---- roles: Rotor label, several rotor bodies ----
       const opts = await p.locator(`select[data-role="0"] option`).allTextContents();
       check('role list says Rotor (not Hub) and has the rotor use-case roles', opts.includes('Rotor') && !opts.includes('Hub') && ['Driveshaft', 'Swinglink centre', 'Orbiting unit', 'Crescent space', 'CW space A', 'CW space B'].every(o => opts.includes(o)), opts.join('|'));
       // ---- grouping: select the rotor parts, group them, give the group the Rotor role ----
-      const rotorParts = ['Rotor core', 'Magnet 1', 'Magnet 2', 'Magnet 3', 'Magnet 4', 'Rivet 1', 'Rivet 2'];
+      const rotorParts = ['Rotor core', 'Magnet 1', 'Magnet 2', 'Magnet 3', 'Magnet 4', 'Rivet 1', 'Rivet 2', 'Rivet 3', 'Rivet 4'];
       await p.click(`#bodies tr[data-row="${await idx(rotorParts[0])}"] .n`);
       for (const n of rotorParts.slice(1)) await p.click(`#bodies tr[data-row="${await idx(n)}"] .n`, { modifiers: ['Control'] });
       await p.fill('#grpname', 'Rotor parts'); await p.click('#grpmake');
-      check('Group selected makes a group row with 7 members', await p.evaluate(() => { const r = document.querySelector('#bodies tr[data-grp="Rotor parts"]'); return !!r && /7 bodies/.test(r.textContent) && document.querySelectorAll('#bodies tr.gm').length === 7; }));
+      check('Group selected makes a group row with 9 members', await p.evaluate(() => { const r = document.querySelector('#bodies tr[data-grp="Rotor parts"]'); return !!r && /9 bodies/.test(r.textContent) && document.querySelectorAll('#bodies tr.gm').length === 9; }));
       await p.click('#bodies'); await p.keyboard.press('Escape');
       await p.click('#bodies tr[data-grp="Rotor parts"] .n');
       check('clicking the group row selects the whole group', await p.evaluate(() => JSON.stringify(rab.st.sels.map(i => rab.st.bodies[i].name).sort())) === JSON.stringify([...rotorParts].sort()));
       await p.selectOption('select[data-grole="Rotor parts"]', 'hub');
-      check('group role: all 7 bodies are the Rotor (one rotor entity)', await p.evaluate(() => rab.st.bodies.filter(b => b.role === 'hub').length) === 7 && /Rotor \(7 bodies\)/.test(await p.evaluate(() => rab.balanceState().hub?.name || '')));
+      check('group role: all 9 bodies are the Rotor (one rotor entity)', await p.evaluate(() => rab.st.bodies.filter(b => b.role === 'hub').length) === 9 && /Rotor \(9 bodies\)/.test(await p.evaluate(() => rab.balanceState().hub?.name || '')));
       await p.click('#bodies tr[data-grp="Rotor parts"] [data-gtog]');
       check('group collapses and expands', await p.evaluate(() => document.querySelectorAll('#bodies tr.gm').length) === 0);
       await shot('grouping-collapsed.png', '#s-import');
@@ -114,6 +114,10 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       check('three pieces generated', ['cres', 'a', 'b'].every(k => out.pieces[k]), JSON.stringify(out.pieces));
       check('leftover static |U| ≈ 0 and couple |C| ≈ 0', out.left.mag < 1e-6 * out.before.mag && out.left.cmag < 1e-6 * out.before.cmag, `U ${out.left.mag} C ${out.left.cmag} (before ${out.before.mag}, ${out.before.cmag})`);
       check('counterweights A and B 180° apart, masses differ', Math.abs(out.sep - 180) < 0.01 && Math.abs(out.pieces.a.mass - out.pieces.b.mass) > 1e-3, `${out.sep}° · ${out.pieces.a.mass} / ${out.pieces.b.mass} g`);
+      const mp = await p.evaluate(() => { const o = rab.rotor.result().out, A = o.pieces.a.s, B = o.pieces.b.s, C = o.pieces.cres.s; return { A: [A.rin, A.rout, A.z1 - A.z0, A.th, A.phi, A.holes.length], B: [B.rin, B.rout, B.z1 - B.z0, B.th, B.phi, B.holes.length], C: C.holes.length, holes: Object.fromEntries(Object.entries(o.holes).map(([k, v]) => [k, [v.bore && +(2 * v.bore.r).toFixed(3), v.holes.length]])) }; });
+      check('counterweights A and B: same ID, OD and thickness; their angles / spans differ', [0, 1, 2].every(i => Math.abs(mp.A[i] - mp.B[i]) < 1e-9) && Math.abs(mp.A[4] - mp.B[4]) > 1e-3, JSON.stringify(mp));
+      check('the bore sets the inner diameter (Ø14) and the rivet holes / crescent-space hole are detected', mp.holes.a[0] === 14 && mp.holes.b[0] === 14 && Math.abs(2 * mp.A[0] - 14) < 1e-6 && mp.holes.a[1] === 4 && mp.holes.b[1] === 4 && mp.holes.cres[1] === 1, JSON.stringify(mp.holes));
+      check('each piece carries the hole it covers (A, B: one rivet hole; crescent: one hole), shown in the size column', mp.A[5] === 1 && mp.B[5] === 1 && mp.C === 1 && await p.locator('#rotout [data-holes]').count() === 3);
       const txt = await p.textContent('#rotout');
       check('results show no press angle', !/press/i.test(txt) && !/∠/.test(txt) && !/\d°\s*(at|from)/.test(txt), txt.slice(0, 200));
       check('pieces drawn in the view', (await p.evaluate(() => rab.view.rotorState())).pieces === 3);
@@ -139,7 +143,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       // ---- session round trip ----
       const [sd] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => document.querySelector('[data-exp="json"]').click())]);
       const sess = JSON.parse(fs.readFileSync(await sd.path(), 'utf8'));
-      check('session: version, display-only visibility, groups, rotor settings', sess.version === '0.2.0-alpha.9' && sess.bodyVisibility === 'display' && sess.bodies.filter(x => x.group === 'Rotor parts').length === 7 && sess.rotor?.orbitPos === 'model');
+      check('session: version, display-only visibility, groups, rotor settings', sess.version === '0.2.0-alpha.9' && sess.bodyVisibility === 'display' && sess.bodies.filter(x => x.group === 'Rotor parts').length === 9 && sess.rotor?.orbitPos === 'model');
       const keep = sess.bodies.filter((x, i) => i > 0 && x.group === 'Rotor parts').length; sess.bodies[0].group = '<img src=x onerror=alert(1)>'; sess.rotor.extras = [{ name: 'Bearing', mass: 12, with: 'orbit' }, { name: '<b>x</b>', mass: 1, with: 'orbit' }];
       const sp = path.join(require('os').tmpdir(), 'rab-a9-session.json'); fs.writeFileSync(sp, JSON.stringify(sess));
       await p.evaluate(() => rab.st.bodies.forEach(b => { b.group = ''; })); await p.setInputFiles('#file', sp); await p.waitForTimeout(800);

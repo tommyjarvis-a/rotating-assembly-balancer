@@ -307,8 +307,13 @@ drive pin carrying the orbiting unit (scroll, tip seal and what rides with them)
    bodies **Crescent space**, **CW space A**, **CW space B** (the space each generated piece may fill).
 2. Rotor balance → add any **parts not in the file** as a mass (rides with the orbiting unit or the swinglink) or
    ignore them; choose each piece's material (defaults: crescent = swinglink, counterweights = rotor).
+   CW space A and B are **one disc each**; the disc's bore is the no-go inner area and sets the inner diameter, and
+   through holes in it (rivet holes) are carried into the counterweight that covers them (mass and balance count the
+   missing material). The crescent space may be any cylindrical-in-character shape (steps, flats and pockets are no-go);
+   holes in it are optional and handled the same way.
 3. **Generate**: the crescent cancels the static imbalance of the orbiting unit + swinglink centre; counterweights A
-   and B then cancel the **static imbalance and the couple** of everything (two planes). They come out 180° apart
+   and B then cancel the **static imbalance and the couple** of everything (two planes). A and B share inner
+   diameter, outer diameter and thickness; the solver chooses where in each disc they go and their angles. They come out 180° apart
    when the load is in one axial plane and outside the two planes; their masses may differ; any other separation is
    reported. The leftover |U| and |C| are shown.
 4. **Export STEP**: finished swinglink (centre + crescent fused) and counterweights A, B as smooth solids.
@@ -335,7 +340,10 @@ Check from the command line on any file with the same body names: `node tools/ro
   import (accurate mode) or a looser tolerance. The generator stops at |R| + U ≤ tol (alpha.6); when U ≥ tol no
   piece can PASS and it minimises |R| instead (said in the result).
 - Rotor balance pieces are annular sectors (one thickness, one radius band, one angular span) found on a polar grid
-  of the clearance body (36 × 144 × 18 cells), so they can be smaller than the clearance allows. The orbiting unit
+  of the clearance body (36 × 144 × 18 cells), so they can be smaller than the clearance allows. Holes are recognised
+  only from B-rep cylindrical faces parallel to the spin axis (not from STL, not tapped / countersunk / slanted holes); a
+  carried hole must run through the piece's thickness and keep ≥ 1 mm of material to its edge. The matched pair is the
+  first common band in largest-capacity order, so a pair that must carry a hole on its centre line can come out thin. The orbiting unit
   and swinglink are taken at their positions in the file (or at the drive pin), as rigid bodies turning with the shaft;
   the swinglink's few degrees of pivot are not modelled. A multi-body rotor is not re-meshed fine.
 - The counterweight generator's (Generate counterweight) STEP export is faceted (planar triangles), not a B-spline / analytic B-rep, and the file is large (~400 bytes per

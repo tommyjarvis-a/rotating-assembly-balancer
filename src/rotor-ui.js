@@ -14,7 +14,7 @@ import { roleOf, roleIndex, REGION } from './roles.js';
 import { MATERIALS, CUSTOM, preset, materialName, materialId, validRho, gcc } from './materials.js';
 import { staticOf, bodyMoments, sumMoments, orbitU } from './statics.js';
 import { frame } from './imbalance.js';
-import { momZ, momAdd, pieceCadMesh } from './rotor.js';
+import { momZ, momAdd, pieceCadMesh, pieceCadHoles } from './rotor.js';
 import { latin1, solidTable, subsetStep } from './step-meta.js';
 
 export const ROT_DEFAULT = () => ({ orbitPos: 'model', extras: [], mats: { cres: { mode: 'follow', rho: null }, a: { mode: 'follow', rho: null }, b: { mode: 'follow', rho: null } }, voxels: false });
@@ -106,7 +106,7 @@ export function createRotor(ctx) {
   }
   function renderResult() {
     const el = $('#rotout'); if (!res) { el.innerHTML = ''; $('#rotexport').disabled = true; $('#rotvoxl').hidden = true; return; }
-    const stale = res.key !== key(), o = res.out, rows = PIECES.map(([k, l]) => { const p = o.pieces[k]; return p ? `<tr data-piece="${k}"><td>${l}</td><td><b>${g3(p.mass)}</b></td><td>${g3(p.vol)}</td><td>${g3(Math.hypot(...p.U))}</td><td>${fmt(p.s.z1 - p.s.z0, 4)} mm thick · r ${fmt(p.s.rin, 4)}…${fmt(p.s.rout, 4)} mm</td><td>${esc(p.matName || '')}</td></tr>` : `<tr><td>${l}</td><td colspan="5" class="hint">not generated</td></tr>`; }).join('');
+    const stale = res.key !== key(), o = res.out, rows = PIECES.map(([k, l]) => { const p = o.pieces[k]; return p ? `<tr data-piece="${k}"><td>${l}</td><td><b>${g3(p.mass)}</b></td><td>${g3(p.vol)}</td><td>${g3(Math.hypot(...p.U))}</td><td>${fmt(p.s.z1 - p.s.z0, 4)} mm thick · r ${fmt(p.s.rin, 4)}…${fmt(p.s.rout, 4)} mm${p.s.holes?.length ? ` · <span data-holes="${p.s.holes.length}">${p.s.holes.length} hole${p.s.holes.length > 1 ? 's' : ''} Ø${p.s.holes.map(h => fmt(2 * h.r, 3)).join('/')}</span>` : ''}</td><td>${esc(p.matName || '')}</td></tr>` : `<tr><td>${l}</td><td colspan="5" class="hint">not generated</td></tr>`; }).join('');
     const sep = o.targets.sep, b0 = o.before, a0 = o.leftover;
     el.innerHTML = `${stale ? '<p class="flag" id="rotstale">⚠ The inputs changed — Generate again (export is off until then).</p>' : ''}
       <table class="rot-res"><tr><th>Piece</th><th>Mass g</th><th>Volume mm³</th><th>m·r g·mm</th><th>Size</th><th>Material</th></tr>${rows}</table>
@@ -114,7 +114,7 @@ export function createRotor(ctx) {
         <tr><td>Rotating set before</td><td>${g3(b0.mag)}</td><td>${g3(b0.cmag)}</td></tr>
         <tr><td>After the crescent</td><td>${g3(o.afterCrescent.mag)}</td><td>${g3(o.afterCrescent.cmag)}</td></tr>
         <tr><td><b>Leftover</b> (all three pieces)</td><td><b id="rotleftU">${fmt(a0.mag, 3)}</b></td><td><b id="rotleftC">${fmt(a0.cmag, 3)}</b></td></tr></table>
-      <p class="hint">Static and couple are both corrected (two planes: counterweights A and B).${sep != null ? ` Counterweights A and B are <b id="rotsep">${fmt(sep, 4)}°</b> apart${Math.abs(sep - 180) < 0.5 ? ' (opposite)' : ''}; their masses differ as needed.` : ''} Shapes: smooth annular sectors (planes + cylinders); the voxel preview shows the free space each piece was fitted in.</p>
+      <p class="hint">Static and couple are both corrected (two planes: counterweights A and B).${sep != null ? ` Counterweights A and B are <b id="rotsep">${fmt(sep, 4)}°</b> apart${Math.abs(sep - 180) < 0.5 ? ' (opposite)' : ''}; their masses differ as needed.` : ''} Counterweights A and B share inner diameter (the clearance disc's bore), outer diameter and thickness. A through hole in a clearance body that a piece covers is cut into the piece and its missing material counted. Shapes: smooth annular sectors (planes + cylinders); the voxel preview shows the free space each piece was fitted in.</p>
       ${o.notes.length ? `<ul class="rot-notes">${o.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}${res.inNotes.length ? `<ul class="rot-notes">${res.inNotes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}`;
     $('#rotexport').disabled = stale || !!xjob || !Object.values(o.pieces).some(Boolean);
     $('#rotvoxl').hidden = false;
@@ -133,7 +133,7 @@ export function createRotor(ctx) {
     for (const [k, l] of PIECES) if (!matOf(k)) return msg(`choose the material of the ${l} (or type its density)`, true);
     const r = hi(), { mom, notes } = inputs(), sg = swingGeom(r.swing), fr = frame(st.axis.p, st.axis.d), k0 = key();
     const copy = b => ({ pos: Float64Array.from(b.pos), idx: Uint32Array.from(b.idx) });
-    const clear = {}; for (const [k, i] of [['cres', r.clrc], ['a', r.clra], ['b', r.clrb]]) if (i >= 0) clear[k] = { ...copy(B()[i]), defl: B()[i].mesh?.deflection || 0 };
+    const clear = {}; for (const [k, i] of [['cres', r.clrc], ['a', r.clra], ['b', r.clrb]]) if (i >= 0) clear[k] = { ...copy(B()[i]), faces: Int32Array.from(B()[i].faces || []), defl: B()[i].mesh?.deflection || 0 };
     const excl = B().filter(b => !REGION.has(roleOf(b)) && !b.generated).map(copy);
     const rho = Object.fromEntries(PIECES.map(([k]) => [k, matOf(k).rho])), names = Object.fromEntries(PIECES.map(([k]) => [k, matOf(k).name]));
     const w = new Worker(new URL('./rotor-worker.js', import.meta.url), { type: 'module' }), t0 = performance.now(); let stage = 'starting', done = false;
@@ -168,7 +168,7 @@ export function createRotor(ctx) {
   async function exportStep() {
     if (!res || res.key !== key()) return xmsg('generate first', true); if (xjob) return xmsg('an export is already running', true);
     const fr = frame(st.axis.p, st.axis.d), o = res.out;
-    const pieces = PIECES.filter(([k]) => o.pieces[k]).map(([k, l]) => ({ key: k, name: l, mesh: pieceCadMesh(o.pieces[k].s, fr) }));
+    const pieces = PIECES.filter(([k]) => o.pieces[k]).map(([k, l]) => ({ key: k, name: l, mesh: pieceCadMesh(o.pieces[k].s, fr), holes: pieceCadHoles(o.pieces[k].s, fr) }));
     const swing = o.pieces.cres ? await swingInput() : null;
     const w = new Worker(new URL('./cad/cad-worker.js', import.meta.url)), t0 = performance.now(); let stage = 'starting', frac = 0, done = false;
     const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); xjob = null; $('#rxjob').hidden = true; renderResult(); };
