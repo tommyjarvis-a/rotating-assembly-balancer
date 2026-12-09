@@ -8,7 +8,10 @@ export const TOOL_ROLES = ['counterweight', 'swinglink'];
 export const MAX_NAME = 80, MAX_PTS = 2000, MAX_ABS = 1e7;
 const fin = v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_ABS;
 const MAT_IDS = new Set([...MATERIALS.map(m => m.id), CUSTOM]);
-// one saved body entry → { rho?, src?, on?, role?, mat? } with only valid fields, plus the number dropped
+// Parts-list group name (0.2.0-alpha.9): letters, digits, space and _ . - # ( ), 1–40 characters.
+export const GROUP_RE = /^[\p{L}\p{N} _.\-#()]{1,40}$/u;
+export const validGroup = g => typeof g === 'string' && GROUP_RE.test(g) && g.trim() === g;
+// one saved body entry → { rho?, src?, on?, role?, mat?, group? } with only valid fields, plus the number dropped
 export function cleanBody(b) {
   const o = {}; let bad = 0;
   if (!b || typeof b !== 'object') return { o, bad: 1 };
@@ -17,6 +20,7 @@ export function cleanBody(b) {
   if ('on' in b) { if (typeof b.on === 'boolean') o.on = b.on; else bad++; }
   if ('role' in b) { if (typeof b.role === 'string' && b.role.length <= 16) o.role = b.role; else bad++; }
   if ('mat' in b) { if (typeof b.mat === 'string' && MAT_IDS.has(b.mat)) o.mat = b.mat; else bad++; }
+  if ('group' in b) { if (b.group === null || b.group === '') o.group = ''; else if (validGroup(b.group)) o.group = b.group; else bad++; } // 0.2.0-alpha.9
   return { o, bad };
 }
 // one saved tool → constructor fields for makeTool, or null (unknown kind / not an object)

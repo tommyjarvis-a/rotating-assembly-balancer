@@ -23,7 +23,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
     const load = async files => { await p.setInputFiles('#file', files); await p.waitForFunction(() => /bodies ·|Session loaded|failed/.test(document.querySelector('#status').textContent), null, { timeout: 60000 }); };
     try {
       await p.goto(url); await load(FIX);
-      check('version 0.2.0-alpha.8 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.8');
+      check('version 0.2.0-alpha.9 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.9');
       // ---- roles ----
       await role('hub', 'hub'); await role('boundary', 'boundary'); await role('cw_out', 'boundary');
       let s = await S(); const ib = await idx('boundary'), io = await idx('cw_out');
@@ -39,7 +39,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       await p.selectOption(`select[data-mat="${await idx('hub')}"]`, 'wha180');
       const hubRho = await p.evaluate(() => rab.st.bodies[0].rho), hubRhoBox = await p.inputValue('[data-rho="0"]');
       check('material preset sets the density (WHA 18.0 → 18000 kg/m³)', hubRho === 18000 && hubRhoBox === '18000', `${hubRho} ${hubRhoBox}`);
-      check('added material follows the hub by default', /Same as hub \(Tungsten heavy alloy 18\.0\)/.test(await p.textContent('#added')) && /18 g\/cc/.test(await p.textContent('#addedinfo')), await p.textContent('#addedinfo'));
+      check('added material follows the hub by default', /Same as (?:hub|rotor) \(Tungsten heavy alloy 18\.0\)/.test(await p.textContent('#added')) && /18 g\/cc/.test(await p.textContent('#addedinfo')), await p.textContent('#addedinfo'));
       await p.selectOption('#added', 'wha185'); check('added material can be changed', /18\.5 g\/cc/.test(await p.textContent('#addedinfo')));
       await p.selectOption('#added', 'custom'); await commit('#addedrho', 17300); check('custom added density', await p.evaluate(() => rab.st.bal.added.rho) === 17300);
       await p.selectOption(`select[data-mat="${await idx('hub')}"]`, 'steel');
@@ -94,7 +94,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       // ---- session round trip ----
       const [dl] = await Promise.all([p.waitForEvent('download'), p.click('[data-exp="json"]')]);
       const sess = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-      check('session saves roles, materials and balance inputs', sess.version === '0.2.0-alpha.8' && sess.bodies.map(b => b.role).join() === 'hub,,ignore,boundary,cw,' && sess.balance.pin.src === 'typed' && sess.balance.load.kind === 'body' && sess.balance.rpm === 6000 && sess.balance.added.mode === 'custom', JSON.stringify(sess.balance));
+      check('session saves roles, materials and balance inputs', sess.version === '0.2.0-alpha.9' && sess.bodies.map(b => b.role).join() === 'hub,,ignore,boundary,cw,' && sess.balance.pin.src === 'typed' && sess.balance.load.kind === 'body' && sess.balance.rpm === 6000 && sess.balance.added.mode === 'custom', JSON.stringify(sess.balance));
       const before = await S(), f1 = path.join(os.tmpdir(), 'rab-020-session.json'), f2 = path.join(os.tmpdir(), 'rab-020-legacy.json');
       fs.writeFileSync(f1, JSON.stringify(sess));
       const legacy = { ...sess, version: '0.1.8-alpha', bodies: sess.bodies.map(({ role, mat, ...b }) => b) }; delete legacy.balance; fs.writeFileSync(f2, JSON.stringify(legacy));

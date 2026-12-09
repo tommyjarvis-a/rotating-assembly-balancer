@@ -29,7 +29,7 @@ export function bodyInfoHtml(b, c) {
   const why = !u ? 'no tessellation estimate for this body' : u.exact ? 'exact: planar-faceted solid, one exact pass' : u.cad
     ? `File declares ${fmt(u.cad, 3)} mm modelling uncertainty, so ± is floored at ${fmt(u.cadDV, 3)} of volume and ${fmt(u.cadDc * 1000, 3)} µm CG; "≥" marks a floored or coarsened body whose estimate may be low.`
     : u.rough ? 'rough estimate from a coarser probe mesh ("~")' : u.low ? 'tessellation ± from two meshes; "≥" marks a coarsened body whose estimate may be low' : 'tessellation ± from two meshes (Richardson extrapolation)';
-  const meshTxt = !m ? '—' : m.stl ? `STL · ${m.tris.toLocaleString('en-US')} triangles` : `${m.fine ? 'fine hub mesh' : m.coarsened ? `coarsened ×${fmt(m.scale, 4)}` : 'import mesh'} · ${m.tris.toLocaleString('en-US')} triangles`;
+  const meshTxt = !m ? '—' : m.stl ? `STL · ${m.tris.toLocaleString('en-US')} triangles` : `${m.fine ? 'fine rotor mesh' : m.coarsened ? `coarsened ×${fmt(m.scale, 4)}` : 'import mesh'} · ${m.tris.toLocaleString('en-US')} triangles`;
   const check = b.unreliable || b.open ? c.openTxt(b) : 'closed mesh (no open edges)';
   return `<h4>${esc(b.name)} <small>details</small>${rl?.short ? ` <span class="rb ${rl.id}" title="${rl.title}">${rl.short}</span>` : ''}<button class="x" data-popclose title="Close">×</button></h4><dl>${dl([
     ['Volume', `${fmt(d.m)} mm³${u ? ` <span class="hint">(± ${low}${fmt(Math.abs(u.dV * d.m), 4)} mm³)</span>` : ''}`],
@@ -105,7 +105,7 @@ export function createUI(c) {
     if (!document.body.classList.contains('loaded')) { document.body.classList.add('loaded'); $('#cards').classList.add('folded'); const o = $('#impopts'); $('#advimport').append(o); $('#advimport').hidden = false; }
     const f = st.ui.file, tris = real.reduce((a, b) => a + (b.mesh?.tris || b.idx.length / 3), 0);
     $('#fcname').textContent = f?.name || 'session'; $('#fcmeta').textContent = `${real.length} bod${real.length === 1 ? 'y' : 'ies'} · ${(tris / 1e3).toFixed(0)}k triangles`;
-    $('#filechip').hidden = false; $('#partsh').hidden = false; notes(); chrome();
+    $('#filechip').hidden = false; $('#partsh').hidden = false; $('#partsbar').hidden = false; notes(); chrome();
   }
   function chrome() {
     const real = st.bodies.some(b => !b.generated);
@@ -127,7 +127,7 @@ export function createUI(c) {
   function startGuide() { Object.assign(g, { active: true, step: 1, cwNone: false, pinNone: false, axisMode: null, last: '' }); closePop(); render(); chrome(); $('#guide').scrollIntoView({ block: 'nearest' }); $('#guide').querySelector('.g-q')?.focus?.(); }
   function endGuide(skip) {
     g.active = false; if (st.pick) c.startPick(st.pick.mode); // cancels a pick in progress
-    if (skip) ['balancefold', 'generatefold', 'advanced'].forEach(id => setFold(id, true));
+    if (skip) ['balancefold', 'generatefold', 'rotorfold', 'advanced'].forEach(id => setFold(id, true));
     $('#guide').innerHTML = ''; g.last = ''; chrome(); $('#startbal').focus();
   }
   function go(n) { g.step = Math.max(1, Math.min(5, n)); if (st.pick) c.startPick(st.pick.mode); render(); $('#guide').querySelector('.g-q')?.focus(); }
@@ -137,7 +137,8 @@ export function createUI(c) {
     if (a === 'back') return go(g.step - 1);
     if (a === 'next') return go(g.step + 1);
     if (a === 'unrole') { setRole(+el.dataset.i, ''); return render(); }
-    if (a === 'rotor' && s1 >= 0) { setRole(s1, 'hub'); return render(); }
+    // 0.2.0-alpha.9: the Rotor can be several bodies; "Set as rotor" makes the selection the rotor (replacing the previous one)
+    if (a === 'rotor' && st.sels.length) { const sel = st.sels.slice(); B().forEach((b, i) => { if (roleOf(b) === 'hub' && !sel.includes(i)) setRole(i, ''); }); for (const i of sel) if (roleOf(B()[i]) !== 'hub') setRole(i, 'hub'); return render(); }
     if (a === 'cw') { for (const i of st.sels) if (roleOf(B()[i]) !== 'hub' && roleOf(B()[i]) !== 'boundary') setRole(i, 'cw'); g.cwNone = false; return render(); }
     if (a === 'cwnone') { g.cwNone = !g.cwNone; if (g.cwNone) B().forEach((b, i) => { if (roleOf(b) === 'cw' && !b.generated) setRole(i, ''); }); return render(); }
     if (a === 'pinpick') { g.pinNone = false; c.startPick('pin'); return render(); }
@@ -168,11 +169,11 @@ export function createUI(c) {
     const r = ix(), s1 = selOne(), sel = s1 >= 0 ? B()[s1] : null, n = g.step;
     const cws = B().map((b, i) => roleOf(b) === 'cw' && !b.generated ? i : -1).filter(i => i >= 0);
     if (n === 1) return { q: 'Which parts are the rotor and the counterweights?', sub: 'Click a part in the list or in the 3-D view, then say what it is.', ok: r.hub >= 0, body: `
-      <div class="g-slot"><span class="lab">Rotor (one)</span>${r.hub >= 0 ? chipX('hub', `${nm(r.hub)} · ${massTxt(r.hub)}`, r.hub) : '<span class="chip empty">none yet</span>'}</div>
+      <div class="g-slot"><span class="lab">Rotor</span>${r.hubs.length ? r.hubs.map(i => chipX('hub', `${nm(i)} · ${massTxt(i)}`, i)).join('') : '<span class="chip empty">none yet</span>'}</div>
       <div class="g-slot"><span class="lab">Counterweights</span>${cws.map(i => chipX('cw', `${nm(i)} · ${massTxt(i)}`, i)).join('')}${g.cwNone && !cws.length ? '<span class="chip ok">none</span>' : '<span class="chip empty">add more below</span>'}</div>
       <div class="g-slot"><button class="lnk" data-g="cwnone">${g.cwNone ? 'there are some after all' : 'there are none'}</button></div>
-      <div class="g-act"><span class="lab">Selected:</span> <b>${sel ? esc(sel.name) : st.sels.length > 1 ? `${st.sels.length} parts` : '—'}</b> <button data-g="rotor" ${s1 < 0 ? 'disabled' : ''}>Set as rotor</button><button data-g="cw" class="primary" ${!st.sels.length ? 'disabled' : ''}>Add as counterweight</button></div>
-      ${r.hub < 0 ? '<p class="g-warn">Pick the rotor (the hub to balance) to continue.</p>' : ''}` };
+      <div class="g-act"><span class="lab">Selected:</span> <b>${sel ? esc(sel.name) : st.sels.length > 1 ? `${st.sels.length} parts` : '—'}</b> <button data-g="rotor" ${!st.sels.length ? 'disabled' : ''}>Set as rotor</button><button data-g="cw" class="primary" ${!st.sels.length ? 'disabled' : ''}>Add as counterweight</button></div>
+      ${r.hub < 0 ? '<p class="g-warn">Pick the rotor (the part or parts to balance) to continue.</p>' : ''}` };
     if (n === 2) {
       const pin = c.pinNow(), pb = st.pinBody != null && B()[st.pinBody] ? st.pinBody : -1, picking = st.pick?.mode === 'pin';
       return { q: 'Which part is the drive pin?', sub: 'Click the pin’s round surface in the 3-D view, or pick its row. No pin on this assembly? Skip the step.', ok: !!pin || g.pinNone, body: `
@@ -195,8 +196,8 @@ export function createUI(c) {
     }
     if (n === 4) return { q: 'Which part must the counterweight stay inside?', sub: 'The new counterweight is kept within this part’s volume. The rotor is left out of it.', ok: r.boundary >= 0, body: `
       <div class="g-slot"><span class="lab">Boundary (one)</span>${r.boundary >= 0 ? chipX('bnd', `${nm(r.boundary)} · region`, r.boundary) : '<span class="chip empty">none yet</span>'}</div>
-      <div class="g-act"><span class="lab">Selected:</span> <b>${sel ? esc(sel.name) : '—'}</b> <button data-g="bnd" class="primary" ${s1 < 0 || s1 === r.hub ? 'disabled' : ''}>Set as boundary</button></div>
-      ${s1 >= 0 && s1 === r.hub ? '<p class="g-warn">The rotor cannot be its own boundary.</p>' : ''}${r.boundary < 0 ? '<p class="g-warn">Pick the boundary to continue.</p>' : ''}` };
+      <div class="g-act"><span class="lab">Selected:</span> <b>${sel ? esc(sel.name) : '—'}</b> <button data-g="bnd" class="primary" ${s1 < 0 || r.hubs.includes(s1) ? 'disabled' : ''}>Set as boundary</button></div>
+      ${s1 >= 0 && r.hubs.includes(s1) ? '<p class="g-warn">The rotor cannot be its own boundary.</p>' : ''}${r.boundary < 0 ? '<p class="g-warn">Pick the boundary to continue.</p>' : ''}` };
     const pin = c.pinNow(), pb = st.pinBody != null && B()[st.pinBody] ? st.pinBody : -1, pre = c.PRESET[st.axis.src];
     const row = (k, v, ok) => `<tr><td>${k}</td><td>${v}</td><td class="${ok ? '' : 'miss'}">${ok ? '✓' : 'missing'}</td></tr>`;
     const ad = $('#added'), bm = $('#bandmode');
@@ -204,7 +205,7 @@ export function createUI(c) {
       <table class="g-sum">${row('Rotor', r.hub >= 0 ? nm(r.hub) : '—', r.hub >= 0)}${row('Counterweights', cws.length ? cws.map(nm).join(', ') : 'none', true)}${row('Drive pin', pin ? (pb >= 0 ? nm(pb) : pin.src === 'pick' ? 'picked pin' : 'typed pin') + ` (e ${fmt(pin.e, 3)} mm)` : 'none', true)}${row('Spin axis', pre ? `${st.axis.src} through ${st.axis.p.every(v => v === 0) ? 'the origin' : vec(st.axis.p)}` : `through ${vec(st.axis.p)}, û ${vec(st.axis.d)}`, true)}${row('Boundary', r.boundary >= 0 ? nm(r.boundary) : '—', r.boundary >= 0)}</table>
       <div class="g-slot"><label class="lab" for="gadded">Added material</label><select id="gadded">${ad.innerHTML}</select></div>
       <div class="g-slot"><label class="lab" for="gband">Axial band</label><select id="gband">${bm.innerHTML}</select></div>
-      <button class="g-more" data-g="more"><b>▸ More options</b> <span class="w">cell size · leftover tolerance · RPM · orbiting load · hub mesh</span></button>`, vals: { gadded: ad.value, gband: bm.value } };
+      <button class="g-more" data-g="more"><b>▸ More options</b> <span class="w">cell size · leftover tolerance · RPM · orbiting load · rotor mesh</span></button>`, vals: { gadded: ad.value, gband: bm.value } };
   }
   function render() {
     if (!g.active) return;

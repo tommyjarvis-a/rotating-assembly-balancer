@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.2.0-alpha.9 — 2026-12-08 (alpha, branch only — not merged, tagged or deployed)
+
+Rotor use case (work order `rab-rotor-usecase`). For the general case, not for one assembly; the example file
+`test.stp` is not in the repo. Tests use the made-up `test/fixtures/rotor-usecase.stp` (`tools/make-rotor-fixture.mjs`).
+- **Hub → Rotor** everywhere the user sees it (role, guide, folds, messages, mesh select). The internal role id stays
+  `hub`, so older sessions load unchanged. **Several bodies can be the Rotor** (core, magnets, rivets …) and act as one
+  entity: one combined mass, CG and inertia for the residuals and the generators. The fine re-mesh (alpha.6) runs only
+  when the rotor is a single body; a multi-body rotor uses its import meshes (said in the mesh note).
+- **New roles**: Driveshaft, Swinglink centre (the user-supplied central portion), Orbiting unit (scroll, tip seal and
+  parts that ride with them), Crescent space, CW space A, CW space B (one body each: the acceptable space for each
+  generated piece; drawn as ghosts, not in the residuals).
+- **Parts-list groups**: select bodies (Ctrl/⌘/Shift-click), name them and "Group selected"; a group row collapses /
+  expands, a click on it selects the whole group, its role select gives every member that role, its checkbox shows /
+  hides all members; "Ungroup" removes the group. Group names are saved in the session (schema-checked, escaped).
+- **Hide all / Unhide all** above the parts list; every row keeps its checkbox. **Behaviour change**: the checkbox now
+  only shows / hides a body in the 3-D view; it no longer removes the body from the residuals (use Ignore for that).
+  A session saved before alpha.9 that has an unticked Part or Counterweight (existing) loads it as Ignore, with a note,
+  so its numbers stay the same.
+- **Missing parts** (pocket rings, centre bearing …): Rotor balance → "Parts not in the file" adds a named mass that
+  rides with the Orbiting unit or the Swinglink, or is ignored.
+- **Rotor balance** (new fold): generates three pieces, each inside its own clearance body and clear of every other
+  role body: (1) the **swinglink crescent**, which cancels the orbiting unit + swinglink centre static imbalance, and
+  (2–3) **rotor counterweights A and B** at the two ends of the rotor. **Couple correction added** (Steven,
+  2026-12-08 9:54 PM ET, "please correct for the couple"; this overrides the earlier static-only default): A and B solve
+  the two-plane equations U_A + U_B = −U and z_A·U_A + z_B·U_B = −M for the rotor + shaft + orbiting load + crescent,
+  so both the static imbalance and the couple go to zero. They are 180° apart whenever the remaining static and
+  couple lie in one axial plane and the load acts outside the two planes (the usual case); their masses may differ.
+  Any other separation is reported with a note (never forced). The earlier fixed A/B split ratio *k* is removed. With
+  only one counterweight clearance body, the static imbalance alone is corrected and the result says so.
+  Runs in a worker with Cancel. The result lists mass, volume, m·r, size and material per piece and the leftover
+  static |U| and couple |C|; no press angle is reported.
+- **Material per piece**: the crescent follows the Swinglink centre, the counterweights follow the Rotor; each can be
+  set to a preset or a typed density.
+- **Shapes**: each piece is an annular sector (constant thickness, inner / outer radius, angular span). The voxel
+  occupancy used to find the free space is a **preview** toggle (off by default).
+- **Export STEP (smooth)**: "Export STEP" writes `rotor-balance.stp` with three MANIFOLD_SOLID_BREP solids made of
+  planes and cylinders (no faceted B-rep): **Swinglink (finished)** = the central portion read from its own STEP
+  B-rep fused with the crescent, **Rotor counterweight A** and **B**. It reuses the PDF 3D Extractor's reconstruction
+  (`vendor/recon`, copied unmodified) and opencascade.js (`vendor/opencascade`, LGPL-2.1, ~50 MB, loaded on first
+  export in its own worker with progress and Cancel). The file is read back and every body checked (valid, one solid).
+- **Viewer toolbar** (same options as the PDF tool, without PRC wires): Display (shaded with edges, face groups,
+  smooth, wireframe, transparent), Background (default, black, white, black-to-white gradient) and a floor grid; View
+  (iso, top, front, right, perspective / orthographic); Fit; Reset; More (explode, free / turntable orbit, dimmed
+  hidden edges, triangle-mesh overlay, flat shading). Saved in localStorage (`rab.viewprefs.v1`).
+- Tests: `test/rotor-a9.test.mjs` (two-plane targets, residual, settings and group schema, fixture solve + Node OCC
+  export and read-back), `tools/rotor-check.mjs` (CLI of the same check), `tools/ui-smoke-alpha9.cjs`. Role tests in
+  `test/balance020.test.mjs` updated for several rotor bodies and the display-only checkbox; smoke texts accept
+  "rotor" for "hub".
+
 ## 0.2.0-alpha.8 — 2026-12-08 (alpha)
 
 UI cleanup and guided setup (work order `rab-ui-cleanup`, approved mockups 00–09). The light look is kept and every

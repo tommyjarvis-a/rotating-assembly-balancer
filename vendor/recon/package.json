@@ -1,0 +1,4 @@
+{
+  "type": "commonjs",
+  "description": "Copied unmodified from the pdf-3d-extractor repo (same owner, github.com/tommyjarvis-a/pdf-3d-extractor) recon/ at commit 8250d1f: mesh segmentation, surface fitting, OpenCascade sewing and the STEP writer. UMD files: importScripts in the CAD worker, require() in Node."
+}

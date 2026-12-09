@@ -3,5 +3,8 @@
 //   npm i --no-save three@0.187.0 && npx esbuild@0.28.2 tools/vendor-three.mjs --bundle --minify --format=esm --outfile=vendor/three/three.lite.min.js
 export { Scene, PerspectiveCamera, OrthographicCamera, WebGLRenderer, HemisphereLight, DirectionalLight, Group, Mesh, MeshStandardMaterial, BufferGeometry, BufferAttribute, SphereGeometry,
   CylinderGeometry, ConeGeometry, MeshBasicMaterial, Line, LineBasicMaterial, ArrowHelper, Vector2, Vector3, Box3, Shape, Path, ExtrudeGeometry, Color, AxesHelper, Raycaster,
-  Sprite, SpriteMaterial, CanvasTexture } from 'three';
+  Sprite, SpriteMaterial, CanvasTexture,
+  // 0.2.0-alpha.9 visualization options (display modes, floor grid, voxel preview, free orbit)
+  EdgesGeometry, LineSegments, WireframeGeometry, GridHelper, InstancedMesh, BoxGeometry, Matrix4, Quaternion, GreaterDepth, LessEqualDepth } from 'three';
 export { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+export { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js';

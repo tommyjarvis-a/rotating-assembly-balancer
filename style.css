@@ -117,3 +117,23 @@ button.on{background:#1f5fd6;color:#fff;border-color:#1f5fd6}button.lg{padding:6
 .g-more{border:1px solid #d8dce4;border-radius:6px;background:#fafbfc;padding:6px 8px;margin:6px 0;font-size:12px;color:#465;width:100%;text-align:left}.g-more b{color:#1d2330}.g-more .w{color:#789;font-size:11px}
 .pill{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:6;background:#1d2330;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:7px 12px;border-radius:14px;box-shadow:0 2px 8px rgba(0,0,0,.25);white-space:nowrap;pointer-events:none}.pill b{color:#ffcc00}
 .g-warn{color:#b4232c;font-size:12px;margin:4px 0 0}
+/* 0.2.0-alpha.9: parts-list groups, hide / unhide all, new roles */
+.partsbar{display:flex;gap:4px;align-items:center;margin:2px 0}.partsbar .grow{flex:1}.partsbar button{font-size:11px;padding:1px 6px}.partsbar input{font-size:11px;width:110px;padding:1px 4px}
+#bodies tr.grp td{background:#f3f5f9;border-top:1px solid #d5dae4}#bodies tr.grp.sel td{background:#dfe9fb}#bodies tr.gm td:nth-child(2){padding-left:16px}
+#bodies .gt{border:0;background:none;padding:0 2px;font-size:10px;cursor:pointer;color:#465}
+#bodies tr.role-shaft td:first-child{box-shadow:inset 3px 0 #5b6475}#bodies tr.role-swing td:first-child{box-shadow:inset 3px 0 #2b9a66}#bodies tr.role-orbit td:first-child{box-shadow:inset 3px 0 #7a2bd6}
+#bodies tr.role-clrc td:first-child,#bodies tr.role-clra td:first-child,#bodies tr.role-clrb td:first-child{box-shadow:inset 3px 0 #9fc3e6}
+/* rotor balance section */
+#rotorsec table{font-size:12px;border-collapse:collapse;width:100%}#rotorsec th,#rotorsec td{padding:2px 4px;text-align:left;vertical-align:top}#rotorsec .rot-roles th{width:120px;color:#465;font-weight:600}
+#rotorsec .rot-res th{border-bottom:1px solid #c9ceda}#rotorsec .rot-res td{border-bottom:1px solid #eef0f4}#rotorsec .rot-x input{width:100%;font-size:11px}#rotorsec .rot-x select{font-size:11px}
+#rotorsec .rm-l{display:inline-block;width:150px;font-size:12px}#rotorsec .rot-notes{font-size:12px;color:#7a5a00;margin:4px 0;padding-left:18px}#rotorsec h3{margin:8px 0 2px;font-size:12px}
+#rotmiss:empty{display:none}
+/* viewer toolbar (as the 3D PDF Extractor) */
+.vb-pill{position:absolute;top:8px;left:50%;transform:translateX(-50%);display:flex;gap:2px;align-items:center;background:rgba(255,255,255,.92);border:1px solid #c9ceda;border-radius:18px;padding:3px 6px;box-shadow:0 1px 4px rgba(20,30,50,.15);z-index:5;font:12px system-ui,sans-serif}
+.vb-b{border:0;background:none;border-radius:12px;padding:3px 8px;cursor:pointer;font:inherit;color:#1d2330}.vb-b:hover,.vb-b[aria-expanded=true]{background:#e8eef9}
+.vb-k{color:#5b6475}.vb-v{font-weight:600}.vb-c{font-size:8px;color:#7a8396;margin-left:2px}
+.vb-pop{position:absolute;top:34px;left:0;min-width:220px;background:#fff;border:1px solid #c9ceda;border-radius:8px;box-shadow:0 4px 14px rgba(20,30,50,.2);padding:4px;display:flex;flex-direction:column}
+#vbmenu-view{left:120px}#vbmenu-more{left:200px}
+.vb-pop hr{border:0;border-top:1px solid #e3e6ec;margin:4px 0;width:100%}.vb-h{font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:#7a8396;padding:2px 8px}
+.vb-mi{display:flex;align-items:center;gap:6px;border:0;background:none;text-align:left;padding:4px 8px;border-radius:5px;cursor:pointer;font:inherit;color:#1d2330}.vb-mi:hover{background:#eef4ff}.vb-mi small{color:#7a8396}
+.vb-ck{display:inline-block;width:12px;color:#1f5fd6;font-weight:700}.vb-range{display:flex;gap:6px;align-items:center;padding:2px 8px}.vb-range input{flex:1}

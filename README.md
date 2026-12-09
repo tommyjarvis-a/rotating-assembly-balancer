@@ -298,7 +298,25 @@ block, collapsed Hub static balance / Generate / Advanced folds, and a Start Bal
 popup and an optional 5-step guided setup (rotor & counterweights, drive pin, spin axis, boundary, generate). Every
 control is still available ("Skip guide — use all controls").
 
-## Limitations (0.2.0-alpha.8)
+## Rotor use case (0.2.0-alpha.9)
+
+For an orbiting-scroll compressor: driveshaft on the pump axis, rotor pressed on the shaft, a swinglink on the
+drive pin carrying the orbiting unit (scroll, tip seal and what rides with them).
+1. Give the roles in the parts list (a group can get a role in one go): **Rotor** (any number of bodies),
+   **Driveshaft**, **Swinglink centre** (the central portion you supply), **Orbiting unit**, and the three clearance
+   bodies **Crescent space**, **CW space A**, **CW space B** (the space each generated piece may fill).
+2. Rotor balance → add any **parts not in the file** as a mass (rides with the orbiting unit or the swinglink) or
+   ignore them; choose each piece's material (defaults: crescent = swinglink, counterweights = rotor).
+3. **Generate**: the crescent cancels the static imbalance of the orbiting unit + swinglink centre; counterweights A
+   and B then cancel the **static imbalance and the couple** of everything (two planes). They come out 180° apart
+   when the load is in one axial plane and outside the two planes; their masses may differ; any other separation is
+   reported. The leftover |U| and |C| are shown.
+4. **Export STEP**: finished swinglink (centre + crescent fused) and counterweights A, B as smooth solids.
+
+Check from the command line on any file with the same body names: `node tools/rotor-check.mjs file.stp --out out.stp`
+(prints the leftover static / couple from the solver and from the exported solids' exact OCC properties).
+
+## Limitations (0.2.0-alpha.9)
 
 - The generator is static only (one correction plane); the solver API (`correctionTarget` in `src/statics.js`) takes
   a list of correction planes for two-plane later. The orbiting
@@ -316,7 +334,11 @@ control is still available ("Skip guide — use all controls").
   tolerance). With loose CAD tolerances U can be several g·mm, so a tight tolerance reads CAN'T RESOLVE: use a finer
   import (accurate mode) or a looser tolerance. The generator stops at |R| + U ≤ tol (alpha.6); when U ≥ tol no
   piece can PASS and it minimises |R| instead (said in the result).
-- STEP export is faceted (planar triangles), not a B-spline / analytic B-rep, and the file is large (~400 bytes per
+- Rotor balance pieces are annular sectors (one thickness, one radius band, one angular span) found on a polar grid
+  of the clearance body (36 × 144 × 18 cells), so they can be smaller than the clearance allows. The orbiting unit
+  and swinglink are taken at their positions in the file (or at the drive pin), as rigid bodies turning with the shaft;
+  the swinglink's few degrees of pivot are not modelled. A multi-body rotor is not re-meshed fine.
+- The counterweight generator's (Generate counterweight) STEP export is faceted (planar triangles), not a B-spline / analytic B-rep, and the file is large (~400 bytes per
   triangle: ~1.6 MB for a 4k-triangle piece). Binary STL has float32 coordinates (~1e-5 relative). Re-importing a
   faceted STEP costs ~0.4 ms per triangle in OpenCascade.
 - Mass is near-minimal for the voxel grid (greedy by lever arm + margin refinement), not a proven optimum.

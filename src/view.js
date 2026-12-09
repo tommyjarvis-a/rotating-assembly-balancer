@@ -1,6 +1,7 @@
 import { Scene, PerspectiveCamera, OrthographicCamera, WebGLRenderer, HemisphereLight, DirectionalLight, Group, Mesh, MeshStandardMaterial, BufferGeometry, BufferAttribute, SphereGeometry,
   CylinderGeometry, ConeGeometry, MeshBasicMaterial, Line, LineBasicMaterial, ArrowHelper, Vector2, Vector3, Box3, Shape, Path, ExtrudeGeometry, Color, Raycaster,
-  Sprite, SpriteMaterial, CanvasTexture, OrbitControls } from '../vendor/three/three.lite.min.js';
+  Sprite, SpriteMaterial, CanvasTexture, OrbitControls, TrackballControls, EdgesGeometry, LineSegments, WireframeGeometry, GridHelper, InstancedMesh, BoxGeometry, Matrix4,
+  GreaterDepth } from '../vendor/three/three.lite.min.js';
 import { loops } from './tools.js';
 // Thin Three.js layer: bodies (pickable, multi-select), correction tools, CoM marker, assembly-CG marker
 // and model-space origin (constant screen size). Origin, CG and the origin-to-CG line live in an overlay
@@ -9,25 +10,34 @@ import { loops } from './tools.js';
 const TRIAD = 110, CLICK_PX = 5; // inset size (CSS px); pointer travel that still counts as a click, not an orbit
 export function createView(el) {
   const scene = new Scene(); scene.background = new Color(0xeef0f3);
-  const cam = new PerspectiveCamera(40, 1, 0.1, 1e6); cam.up.set(0, 0, 1); cam.position.set(200, -260, 180);
-  const ren = new WebGLRenderer({ antialias: true }); el.appendChild(ren.domElement);
-  const ctl = new OrbitControls(cam, ren.domElement);
+  const BG = { default: 0xeef0f3, black: 0x000000, white: 0xffffff };
+  const pcam = new PerspectiveCamera(40, 1, 0.1, 1e6); pcam.up.set(0, 0, 1); pcam.position.set(200, -260, 180);
+  const ocam = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1e6); ocam.up.set(0, 0, 1);
+  let cam = pcam; // 0.2.0-alpha.9: Perspective or Orthographic (View ▾ Projection)
+  const ren = new WebGLRenderer({ antialias: true, preserveDrawingBuffer: false }); el.appendChild(ren.domElement);
+  // 0.2.0-alpha.9: orbit Turntable (OrbitControls: Z stays up) or Free (TrackballControls: tumble about any axis)
+  let ctl = new OrbitControls(cam, ren.domElement), orbitMode = 'turntable';
   scene.add(new HemisphereLight(0xffffff, 0x8899aa, 2.2)); const sun = new DirectionalLight(0xffffff, 1.6); sun.position.set(1, -1, 2); scene.add(sun);
   const bodies = new Group(), tools = new Group(), marks = new Group(), picks = new Group(), cgGrp = new Group(), originGrp = new Group(), cgLine = new Group();
-  const pinGrp = new Group(), outGrp = new Group(), bandGrp = new Group();
-  const overlay = new Scene(); scene.add(bodies, tools, marks, picks, pinGrp, outGrp, bandGrp); overlay.add(cgGrp, originGrp, cgLine);
+  const pinGrp = new Group(), outGrp = new Group(), bandGrp = new Group(), rotGrp = new Group(), voxGrp = new Group(), gridGrp = new Group();
+  const overlay = new Scene(); scene.add(bodies, tools, marks, picks, pinGrp, outGrp, bandGrp, rotGrp, voxGrp, gridGrp); overlay.add(cgGrp, originGrp, cgLine);
   const triad = makeTriad(), tcam = new OrthographicCamera(-1.45, 1.45, 1.45, -1.45, 0.1, 10);
   let mq;
   const resize = () => { // also on devicePixelRatio changes (browser zoom, moving to another screen) so both passes stay crisp
-    ren.setPixelRatio(Math.min(devicePixelRatio, 2)); const w = el.clientWidth, h = el.clientHeight; ren.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix();
+    ren.setPixelRatio(Math.min(devicePixelRatio, 2)); const w = el.clientWidth, h = el.clientHeight; ren.setSize(w, h); pcam.aspect = w / h; pcam.updateProjectionMatrix(); orthoFrustum(); ctl.handleResize?.();
     mq?.removeEventListener('change', resize); mq = matchMedia(`(resolution: ${devicePixelRatio}dppx)`); mq.addEventListener('change', resize);
   };
+  // orthographic frustum: the same view height at the target as the perspective camera
+  function orthoFrustum() {
+    const w = el.clientWidth || 1, h = el.clientHeight || 1, d = cam.position.distanceTo(ctl.target), hh = d * Math.tan(pcam.fov * Math.PI / 360);
+    ocam.left = -hh * w / h; ocam.right = hh * w / h; ocam.top = hh; ocam.bottom = -hh; ocam.updateProjectionMatrix();
+  }
   new ResizeObserver(resize).observe(el); resize();
   const cgLabel = document.createElement('div'); cgLabel.id = 'cgmark'; cgLabel.hidden = true; el.appendChild(cgLabel);
   const originLabel = document.createElement('div'); originLabel.id = 'originmark'; originLabel.textContent = 'Origin 0,0,0'; el.appendChild(originLabel);
   const originRoot = makeOriginAxes(); originGrp.add(originRoot);
   let cgRoot = null;
-  const pxScale = pos => { const d = cam.position.distanceTo(pos), h = el.clientHeight || 1; return d * Math.tan(cam.fov * Math.PI / 360) * 2 / h; };
+  const pxScale = pos => { const h = el.clientHeight || 1; if (cam.isOrthographicCamera) return (cam.top - cam.bottom) / cam.zoom / h; const d = cam.position.distanceTo(pos); return d * Math.tan(cam.fov * Math.PI / 360) * 2 / h; };
   const placeLabel = (label, pos, hide = false) => {
     const v = pos.clone().project(cam), r = el.getBoundingClientRect(), on = v.z >= -1 && v.z <= 1 && Math.abs(v.x) <= 1.2 && Math.abs(v.y) <= 1.2;
     label.style.left = (v.x + 1) / 2 * r.width + 'px'; label.style.top = (1 - v.y) / 2 * r.height + 'px';
@@ -42,6 +52,7 @@ export function createView(el) {
   };
   const frame = () => {
     ctl.update(); syncMarks(); const w = el.clientWidth, h = el.clientHeight;
+    if (opt.lines.hidden) syncHidden();
     ren.setViewport(0, 0, w, h); ren.render(scene, cam);
     // M3: overlay pass after a depth clear so CG / origin / dashed line are not painted over by transparent bodies
     ren.autoClear = false; ren.clearDepth(); ren.render(overlay, cam);
@@ -50,13 +61,13 @@ export function createView(el) {
     ren.render(triad, tcam); ren.setScissorTest(false); ren.autoClear = true;
   };
   ren.setAnimationLoop(frame);
-  const clear = g => { for (const c of [...g.children]) { g.remove(c); c.traverse(o => { o.geometry?.dispose(); o.material?.dispose?.(); }); } };
+  const clear = g => { for (const c of [...g.children]) { g.remove(c); c.traverse(o => { o.geometry?.dispose(); for (const m of [].concat(o.material || [])) m.dispose?.(); }); c.userData.edges?.dispose(); } };
   // click (not drag) on the canvas → onClick(hit | null, event)
   const ray = new Raycaster(); let down = null, onClick = () => { }, sel = new Set();
   const pick = (x, y) => {
     const r = ren.domElement.getBoundingClientRect(); ray.setFromCamera(new Vector2((x - r.left) / r.width * 2 - 1, -(y - r.top) / r.height * 2 + 1), cam);
     // 0.2.0: the see-through Boundary ghost does not block picks on the bodies inside it
-    const hits = ray.intersectObjects(bodies.children.filter(m => m.visible), false), h = hits.find(x => roles[bodies.children.indexOf(x.object)] !== 'boundary') || hits[0];
+    const hits = ray.intersectObjects(bodies.children.filter(m => m.visible), false), h = hits.find(x => !GHOST.has(roles[bodies.children.indexOf(x.object)])) || hits[0];
     return h ? { body: bodies.children.indexOf(h.object), tri: h.faceIndex, point: h.point.toArray() } : null;
   };
   ren.domElement.addEventListener('pointerdown', e => { down = e.button === 0 ? [e.clientX, e.clientY] : null; });
@@ -66,26 +77,103 @@ export function createView(el) {
   });
   // 0.2.0 roles: hub tinted blue-green, boundary a see-through ghost, existing counterweight orange, ignore faded
   let roles = [];
-  const ROLE_LOOK = { hub: { color: 0x3a8f8a, opacity: 0.9 }, boundary: { color: 0x7fa7d9, opacity: 0.16 }, cw: { color: 0xe8902a, opacity: 0.95 }, ignore: { color: 0xb8bec8, opacity: 0.35 }, gen: { color: 0xd6309a, opacity: 0.97 } }; // gen: the generated counterweight (magenta)
+  const ROLE_LOOK = { hub: { color: 0x3a8f8a, opacity: 0.9 }, boundary: { color: 0x7fa7d9, opacity: 0.16 }, cw: { color: 0xe8902a, opacity: 0.95 }, ignore: { color: 0xb8bec8, opacity: 0.35 }, gen: { color: 0xd6309a, opacity: 0.97 },
+    // 0.2.0-alpha.9 rotor use case: driveshaft, swinglink centre, orbiting unit; clearance volumes are see-through ghosts
+    shaft: { color: 0x6b7385, opacity: 0.9 }, swing: { color: 0x2b9a66, opacity: 0.9 }, orbit: { color: 0x8a5cd6, opacity: 0.85 }, clrc: { color: 0x9fd6b8, opacity: 0.14 }, clra: { color: 0xf0c890, opacity: 0.14 }, clrb: { color: 0xe6a8cf, opacity: 0.14 } };
+  const GHOST = new Set(['boundary', 'clrc', 'clra', 'clrb']); // gen: the generated counterweight (magenta)
+  // 0.2.0-alpha.9 visualization options, as in the 3D PDF Extractor: display mode, background, floor grid, projection,
+  // explode, orbit mode and line options (dimmed hidden edges, triangle-mesh overlay, flat shading). No PRC wires here.
+  const opt = { display: 'shaded', background: 'default', grid: false, projection: 'perspective', explode: 0, orbit: 'turntable', lines: { hidden: false, mesh: false, flat: false } };
+  const PALETTE = [0x5b8def, 0xe8902a, 0x3a8f8a, 0xd6309a, 0x7a2bd6, 0x2b9a46, 0xc9a227, 0xd0343c, 0x2a9ac9, 0x8a6d3b, 0x6b7fa8, 0xa83a6b];
   const paint = () => bodies.children.forEach((m, i) => {
-    const on = sel.has(i), look = ROLE_LOOK[roles[i]];
-    m.material.color.setHex(look ? look.color : m.userData.color); m.material.depthWrite = roles[i] !== 'boundary';
-    m.material.emissive.setHex(on ? 0x1f5fd6 : 0); m.material.emissiveIntensity = on ? 0.55 : 1;
-    m.material.opacity = look ? (on ? Math.max(look.opacity, 0.35) : look.opacity) : on ? 1 : 0.85;
+    const on = sel.has(i), look = ROLE_LOOK[roles[i]], M = m.material, d = opt.display;
+    M.color.setHex(look ? look.color : m.userData.color); M.depthWrite = !GHOST.has(roles[i]) && d !== 'xray';
+    M.emissive.setHex(on ? 0x1f5fd6 : 0); M.emissiveIntensity = on ? 0.55 : 1;
+    M.opacity = look ? (on ? Math.max(look.opacity, 0.35) : look.opacity) : on ? 1 : 0.85;
+    if (d === 'xray') M.opacity = Math.min(M.opacity, on ? 0.45 : 0.22);
+    M.visible = d !== 'wireframe' && d !== 'brep-faces';
+    if (M.flatShading !== opt.lines.flat) { M.flatShading = opt.lines.flat; M.needsUpdate = true; }
+    decorate(m, on);
   });
+  // per-mesh decorations (built lazily, cached in userData): feature edges, hidden edges, triangle wireframe, face groups
+  function edgesOf(m) { return m.userData.edges ??= new EdgesGeometry(m.geometry, 30); }
+  function child(m, key, make) { let c = m.userData[key]; if (!c) { c = m.userData[key] = make(); c.userData.deco = true; m.add(c); } return c; }
+  function decorate(m, on) {
+    const d = opt.display, wantEdges = d === 'shaded-edges' || d === 'wireframe' || d === 'brep-faces';
+    if (wantEdges || m.userData.edgeLines) { const L = child(m, 'edgeLines', () => new LineSegments(edgesOf(m), new LineBasicMaterial({ color: 0x1d2330, transparent: true }))); L.visible = wantEdges; L.material.color.setHex(d === 'wireframe' ? (on ? 0x1f5fd6 : 0x1d2330) : on ? 0x1f5fd6 : 0x2a3040); L.material.opacity = d === 'wireframe' ? 1 : 0.75; }
+    if (opt.lines.hidden || m.userData.hidLines) { const H = child(m, 'hidLines', () => { const l = new LineSegments(edgesOf(m), new LineBasicMaterial({ color: 0x1d2330, transparent: true, opacity: 0.22, depthFunc: GreaterDepth, depthWrite: false })); l.renderOrder = 3; return l; }); H.visible = opt.lines.hidden; }
+    if (opt.lines.mesh || m.userData.meshLines) { const W = child(m, 'meshLines', () => new LineSegments(new WireframeGeometry(m.geometry), new LineBasicMaterial({ color: 0x3355aa, transparent: true, opacity: 0.35 }))); W.visible = opt.lines.mesh; }
+    if (d === 'brep-faces' || m.userData.faceMesh) { const F = child(m, 'faceMesh', () => faceMesh(m)); F.visible = d === 'brep-faces'; for (const fm of [].concat(F.material)) { fm.emissive?.setHex(on ? 0x1f5fd6 : 0); fm.emissiveIntensity = on ? 0.45 : 1; if (fm.flatShading !== opt.lines.flat) { fm.flatShading = opt.lines.flat; fm.needsUpdate = true; } } }
+  }
+  // Face groups: one colour per B-rep face (triangle ranges from the import), else per body
+  function faceMesh(m) {
+    const g = m.geometry, fr = m.userData.faces || [], mats = PALETTE.map(c => new MeshStandardMaterial({ color: c, metalness: 0.2, roughness: 0.6 }));
+    const fg = g.clone(); fg.clearGroups();
+    if (fr.length >= 2) for (let k = 0; k < fr.length; k += 2) fg.addGroup(fr[k] * 3, (fr[k + 1] - fr[k] + 1) * 3, (k / 2) % PALETTE.length);
+    else fg.addGroup(0, g.index ? g.index.count : g.attributes.position.count, (m.userData.n || 0) % PALETTE.length);
+    const f = new Mesh(fg, mats); f.raycast = () => { }; return f;
+  }
+  function paintRot() { rotGrp.children.forEach(m => { const M = m.material, d = opt.display; M.visible = d !== 'wireframe' && d !== 'brep-faces'; M.opacity = d === 'xray' ? 0.3 : 0.97; M.depthWrite = d !== 'xray'; if (M.flatShading !== opt.lines.flat) { M.flatShading = opt.lines.flat; M.needsUpdate = true; } decorate(m, false); }); }
+  // hidden edges are drawn with depthFunc GreaterDepth (only where something is in front); nothing to do per frame
+  function syncHidden() { }
   const meshOf = b => {
     const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(b.pos32 || (b.pos instanceof Float32Array ? b.pos : new Float32Array(b.pos)), 3));
     if (b.nrm) g.setAttribute('normal', new BufferAttribute(b.nrm instanceof Float32Array ? b.nrm : new Float32Array(b.nrm), 3)); else g.computeVertexNormals();
     g.setIndex(new BufferAttribute(b.idx instanceof Uint32Array ? b.idx : new Uint32Array(b.idx), 1));
     const m = new Mesh(g, new MeshStandardMaterial({ color: b.color || 0x9aa4b2, metalness: 0.3, roughness: 0.6, transparent: true, opacity: 0.85 }));
-    m.userData.color = b.color || 0x9aa4b2; m.visible = b.on; return m;
+    m.userData.color = b.color || 0x9aa4b2; m.userData.faces = b.faces || []; m.visible = b.on; return m;
   };
+  // explode: every body (and generated rotor piece) moves away from the model centre by k × its centre offset
+  function applyExplode() {
+    const k = opt.explode / 100, all = [...bodies.children, ...rotGrp.children]; if (!all.length) return;
+    const bb = new Box3(); for (const m of all) { m.position.set(0, 0, 0); m.updateMatrixWorld(); bb.expandByObject(m); }
+    const c = bb.getCenter(new Vector3());
+    for (const m of all) { if (!k) continue; m.geometry.computeBoundingBox(); const mc = m.geometry.boundingBox.getCenter(new Vector3()); m.position.copy(mc.sub(c).multiplyScalar(k)); }
+    voxGrp.position.set(0, 0, 0); voxGrp.visible = opt.voxels && !k; // the voxel preview is drawn only unexploded
+  }
+  function setBackground(key) {
+    opt.background = key in BG || key === 'gradient' ? key : 'default';
+    if (opt.background === 'gradient') {
+      const c = document.createElement('canvas'); c.width = 2; c.height = 256; const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
+      gr.addColorStop(0, '#000000'); gr.addColorStop(1, '#ffffff'); g.fillStyle = gr; g.fillRect(0, 0, 2, 256);
+      const t = new CanvasTexture(c); t.colorSpace = 'srgb'; scene.background?.dispose?.(); scene.background = t;
+    } else { scene.background?.dispose?.(); scene.background = new Color(BG[opt.background]); }
+  }
+  function setGrid(on) {
+    opt.grid = !!on; clear(gridGrp); if (!opt.grid) return;
+    const all = [...bodies.children, ...rotGrp.children].filter(m => m.visible), bb = new Box3(); for (const m of all) bb.expandByObject(m);
+    const sz = bb.isEmpty() ? 200 : Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y) * 1.6 || 200, step = 10 ** Math.floor(Math.log10(sz / 10));
+    const n = Math.max(2, Math.round(sz / step)), dark = opt.background === 'black' || opt.background === 'gradient';
+    const g = new GridHelper(n * step, n, dark ? 0x8a93a6 : 0x6b7385, dark ? 0x454b58 : 0xc3c8d2); g.rotation.x = Math.PI / 2; // floor = XY plane (Z up)
+    const c = bb.isEmpty() ? new Vector3() : bb.getCenter(new Vector3()); g.position.set(c.x, c.y, bb.isEmpty() ? 0 : bb.min.z); g.name = 'floor-grid'; gridGrp.add(g);
+  }
+  function setControls(mode) {
+    const t = ctl.target.clone(); ctl.dispose();
+    orbitMode = mode === 'free' ? 'free' : 'turntable'; opt.orbit = orbitMode;
+    if (orbitMode === 'free') { ctl = new TrackballControls(cam, ren.domElement); ctl.rotateSpeed = 3; ctl.zoomSpeed = 1.2; ctl.panSpeed = 0.8; ctl.staticMoving = true; }
+    else { cam.up.set(0, 0, 1); ctl = new OrbitControls(cam, ren.domElement); }
+    ctl.target.copy(t); ctl.update();
+  }
+  function setProjection(p) {
+    const next = p === 'orthographic' ? ocam : pcam; if (next === cam) return; opt.projection = p === 'orthographic' ? 'orthographic' : 'perspective';
+    next.position.copy(cam.position); next.up.copy(cam.up); next.near = cam.near; next.far = cam.far; next.quaternion.copy(cam.quaternion);
+    cam = next; ctl.object = cam; if (cam === ocam) { ocam.zoom = 1; orthoFrustum(); } else cam.updateProjectionMatrix(); ctl.update();
+  }
+  let home = null; // camera at the last fit (Reset returns here)
+  function preset(key) {
+    const bb = new Box3().setFromObject(bodies.children.length ? bodies : tools); if (bb.isEmpty() && key !== 'reset') return;
+    const c = bb.isEmpty() ? new Vector3() : bb.getCenter(new Vector3()), d = (bb.isEmpty() ? 100 : bb.getSize(new Vector3()).length()) * 1.5;
+    const dir = { iso: [0.8, -1, 0.7], top: [0, -1e-4, 1], front: [0, -1, 0], right: [1, 0, 0] }[key]; // top: a hair off vertical (Z-up turntable)
+    if (key === 'reset') { if (!home) return; ctl.target.copy(home.t); cam.position.copy(home.p); cam.up.set(0, 0, 1); }
+    else { ctl.target.copy(c); cam.position.copy(c).add(new Vector3(...dir).normalize().multiplyScalar(d)); cam.up.set(0, 0, 1); }
+    if (cam === ocam) { ocam.zoom = 1; orthoFrustum(); } cam.lookAt(ctl.target); ctl.update();
+  }
   let size = 100;
   return {
     setBodies(list) {
       clear(bodies);
-      for (const b of list) bodies.add(meshOf(b));
-      sel = new Set(); paint();
+      list.forEach((b, n) => { const m = meshOf(b); m.userData.n = n; bodies.add(m); });
+      sel = new Set(); paint(); if (opt.explode) applyExplode();
     },
     // 0.2.0-alpha.4 (L15): add / replace / remove one body (the generated piece) without rebuilding the others
     setBody(i, b) { const old = bodies.children[i]; if (old) { bodies.remove(old); old.geometry.dispose(); old.material.dispose(); } const m = meshOf(b); bodies.add(m); if (i < bodies.children.length - 1) { bodies.children.splice(bodies.children.indexOf(m), 1); bodies.children.splice(i, 0, m); } paint(); },
@@ -93,8 +181,39 @@ export function createView(el) {
     fit() {
       const bb = new Box3().setFromObject(bodies.children.length ? bodies : tools); if (bb.isEmpty()) return;
       const c = bb.getCenter(new Vector3()); size = bb.getSize(new Vector3()).length() || 100;
-      ctl.target.copy(c); cam.position.copy(c).add(new Vector3(0.8, -1, 0.7).multiplyScalar(size)); cam.near = size / 1000; cam.far = size * 100; cam.updateProjectionMatrix();
+      ctl.target.copy(c); cam.position.copy(c).add(new Vector3(0.8, -1, 0.7).multiplyScalar(size)); cam.up.set(0, 0, 1);
+      for (const k of [pcam, ocam]) { k.near = size / 1000; k.far = size * 100; } if (cam === ocam) { ocam.zoom = 1; orthoFrustum(); } else cam.updateProjectionMatrix();
+      cam.lookAt(c); ctl.update(); home = { t: c.clone(), p: cam.position.clone() }; if (opt.grid) setGrid(true);
     },
+    // ---- 0.2.0-alpha.9 visualization options (src/viewbar.js) ----
+    setDisplay(mode) { if (['shaded-edges', 'brep-faces', 'shaded', 'wireframe', 'xray'].includes(mode)) { opt.display = mode; paint(); paintRot(); } },
+    setBackground(k) { setBackground(k); if (opt.grid) setGrid(true); },
+    setGrid, preset, setProjection, setOrbit: setControls,
+    setExplode(p) { opt.explode = Math.max(0, Math.min(100, +p || 0)); applyExplode(); },
+    setLine(k, on) { if (k in opt.lines) { opt.lines[k] = !!on; paint(); paintRot(); } },
+    options: () => JSON.parse(JSON.stringify({ ...opt, camera: cam.isOrthographicCamera ? 'orthographic' : 'perspective', controls: ctl instanceof TrackballControls ? 'trackball' : 'orbit' })),
+    background: () => scene.background?.isColor ? '#' + scene.background.getHexString() : scene.background ? 'gradient' : null,
+    decorations: () => bodies.children.map(m => ({ edges: !!m.userData.edgeLines?.visible, hidden: !!m.userData.hidLines?.visible, mesh: !!m.userData.meshLines?.visible, faces: !!m.userData.faceMesh?.visible, surface: m.material.visible, flat: m.material.flatShading, x: m.position.x, y: m.position.y, z: m.position.z })),
+    cameraState: () => ({ p: cam.position.toArray().map(v => +v.toFixed(4)), t: ctl.target.toArray().map(v => +v.toFixed(4)), up: cam.up.toArray(), ortho: !!cam.isOrthographicCamera }),
+    // ---- 0.2.0-alpha.9 rotor pieces (generated, own group; not in the body list) and their voxel preview ----
+    setRotorPieces(list) {
+      clear(rotGrp);
+      for (const p of list || []) { const m = meshOf({ ...p, on: true }); m.userData.color = p.color; m.material.color.setHex(p.color); m.material.opacity = 0.97; m.name = 'rotor-piece'; m.userData.label = p.name; m.raycast = () => { }; rotGrp.add(m); }
+      paintRot(); applyExplode(); if (opt.grid) setGrid(true);
+    },
+    setVoxels(sets) {
+      clear(voxGrp);
+      for (const v of sets || []) {
+        const n = v.pts.length / 3; if (!n) continue;
+        const im = new InstancedMesh(new BoxGeometry(v.cell, v.cell, v.cell), new MeshStandardMaterial({ color: v.color, transparent: true, opacity: 0.55, metalness: 0.1, roughness: 0.8 }), n), M4 = new Matrix4();
+        for (let i = 0; i < n; i++) im.setMatrixAt(i, M4.makeTranslation(v.pts[3 * i], v.pts[3 * i + 1], v.pts[3 * i + 2]));
+        im.instanceMatrix.needsUpdate = true; im.name = 'voxels'; im.raycast = () => { }; voxGrp.add(im);
+      }
+      applyExplode();
+    },
+    showVoxels(on) { opt.voxels = !!on; voxGrp.visible = opt.voxels && !opt.explode; },
+    showRotorPieces(on) { rotGrp.visible = !!on; },
+    rotorState: () => ({ pieces: rotGrp.children.length, piecesVisible: rotGrp.visible, voxelSets: voxGrp.children.length, voxels: voxGrp.children.reduce((a, m) => a + m.count, 0), voxelsVisible: voxGrp.visible }),
     setTools(list) {
       clear(tools);
       for (const t of list) {

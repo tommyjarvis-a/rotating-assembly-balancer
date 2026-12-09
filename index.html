@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><b>Rotating Assembly Balancer</b> <small id="ver">0.2.0-alpha.8</small><span id="status">Drop STEP files to start</span></header>
+<header><b>Rotating Assembly Balancer</b> <small id="ver">0.2.0-alpha.9</small><span id="status">Drop STEP files to start</span></header>
 <main>
 <aside id="panel">
   <section id="s-import">
@@ -25,7 +25,9 @@
     <button id="startbal" class="startbal" hidden title="Walk through the balance set-up one step at a time (all controls stay available)">Start Balance</button>
     <div id="guide" class="g-card" hidden></div>
     <h3 id="partsh" class="partsh" hidden>Parts <span class="cnt" id="partscnt"></span><span class="sub" id="sortcap"></span></h3>
-    <table id="bodies" title="Click a row (or a body in the 3-D view) to select it; Ctrl/⌘-click to add or remove, Shift-click a range; Esc deselects"><thead><tr><th></th><th data-sort="name" title="Sort by body name">Body<i class="sa"></i></th><th data-sort="role" title="Balance role: Hub (one), Boundary (one), Counterweight (existing, any number), Ignore; and material preset. Click to sort by role">Role / material<i class="sa"></i></th><th data-sort="rho" title="Sort by density">ρ kg/m³<i class="sa"></i></th><th data-sort="mass" title="Sort by mass">Mass g<i class="sa"></i></th></tr></thead><tbody></tbody></table>
+    <div class="row partsbar" id="partsbar" hidden><button id="hideall" title="Hide every body in the 3-D view (the balance is not changed)">Hide all</button><button id="unhideall" title="Show every body in the 3-D view">Unhide all</button>
+      <span class="grow"></span><input id="grpname" maxlength="40" placeholder="group name" aria-label="Name for the new group" title="Name for the new group (letters, digits, space and _ . - # ( ))"><button id="grpmake" title="Put the selected bodies in one group (a whole group can be selected and given a role)">Group selected</button><button id="grpundo" title="Take the selected bodies (or the selected group) out of their group">Ungroup</button></div>
+    <table id="bodies" title="Click a row (or a body in the 3-D view) to select it; Ctrl/⌘-click to add or remove, Shift-click a range; click a group row to select the whole group; Esc deselects. The checkbox only shows or hides a body; use the Ignore role to leave it out of the balance."><thead><tr><th></th><th data-sort="name" title="Sort by body name">Body<i class="sa"></i></th><th data-sort="role" title="Balance role: Rotor (one or more bodies), Driveshaft, Swinglink centre, Orbiting unit, clearance volumes, Boundary (one), Counterweight (existing), Ignore; and material preset. Click to sort by role">Role / material<i class="sa"></i></th><th data-sort="rho" title="Sort by density">ρ kg/m³<i class="sa"></i></th><th data-sort="mass" title="Sort by mass">Mass g<i class="sa"></i></th></tr></thead><tbody></tbody></table>
     <div class="row cgrow"><button id="calcg">Calculate CG</button><div id="cgout" class="hint">Select one or more bodies (Ctrl-click or Shift-click to add), then Calculate CG.</div></div>
   </section>
   <section id="s-axis">
@@ -44,10 +46,10 @@
     <div class="row axline"><span id="eline" class="hint"></span> <button class="ibtn" id="allnum" aria-expanded="false" aria-controls="residpop" title="All residual numbers (parts and + tools)"><i>i</i>all numbers</button></div>
     <div id="residpop" class="pop" hidden role="dialog" aria-label="Residuals — all numbers"><h4>Residuals — all numbers <button class="x" data-popclose title="Close">×</button></h4><div id="resid" class="resid"></div><p class="why" id="residwhy"></p></div>
   </section>
-  <details class="fold" id="balancefold"><summary class="coll"><b>Hub static balance</b> <span class="w">drive pin · orbiting load · RPM · tolerance · hub mesh · check</span></summary>
+  <details class="fold" id="balancefold"><summary class="coll"><b>Rotor static balance</b> <span class="w">drive pin · orbiting load · RPM · tolerance · rotor mesh · check</span></summary>
   <section id="balance">
-    <h2>2b · Hub static balance</h2>
-    <div class="row"><label title="Material of the counterweight the generator adds; defaults to the hub's material">Added material <select id="added"></select></label><input id="addedrho" type="number" step="any" min="0" placeholder="kg/m³" hidden title="Custom density, kg/m³"> <span id="addedinfo" class="hint"></span></div>
+    <h2>2b · Rotor static balance</h2>
+    <div class="row"><label title="Material of the counterweight the generator adds; defaults to the rotor's material">Added material <select id="added"></select></label><input id="addedrho" type="number" step="any" min="0" placeholder="kg/m³" hidden title="Custom density, kg/m³"> <span id="addedinfo" class="hint"></span></div>
     <div class="row"><span class="picks">Drive pin <button data-pick="pin" title="Click the eccentric pin's cylindrical face">pick pin cylinder</button></span>
       <label title="Orbit radius: perpendicular distance from the pin axis to the spin axis">e <input id="pine" type="number" step="any" min="0" placeholder="mm"> mm</label>
       <label title="Pin angle in the spin-axis frame (0° = +u, 90° = +v)">∠ <input id="pinang" type="number" step="any" placeholder="°">°</label><button id="pinclear" title="Remove the pin">✕</button></div>
@@ -55,7 +57,7 @@
     <div class="row"><label title="Orbiting load (e.g. the orbiting scroll) as a point mass on the pin axis at radius e">Orbiting load <select id="load"></select></label><input id="loadmass" type="number" step="any" min="0" placeholder="g" hidden title="Typed load mass, g"></div>
     <div class="row"><label title="Speed for the ISO 1940 balance grade (optional)">RPM <input id="rpm" type="number" step="any" min="0" placeholder="optional"></label>
       <label title="Check-mode tolerance on the residual">Tolerance <input id="tolv" type="number" step="any" min="0" placeholder="optional"> <select id="tolk"><option value="gmm">g·mm</option><option value="G">ISO G grade</option></select></label></div>
-    <div class="row"><label title="Mesh used for the Hub's mass properties. Fine: the hub is re-meshed on its own with a large triangle budget (two passes + Richardson, in a worker; can take a minute on big hubs). Fast: the coarser import mesh, for big files.">Hub mesh <select id="hubmesh"><option value="fine" selected>Fine (default, slower)</option><option value="fast">Fast (coarse)</option></select></label> <button id="hubremesh" hidden title="Run the fine hub re-mesh again">Re-mesh hub finely</button> <span id="hubmeshmsg" class="hint"></span></div>
+    <div class="row"><label title="Mesh used for the Rotor's mass properties. Fine: a one-body rotor is re-meshed on its own with a large triangle budget (two passes + Richardson, in a worker; can take a minute on big rotors). Fast: the coarser import mesh, for big files. A rotor of several bodies uses their import meshes.">Rotor mesh <select id="hubmesh"><option value="fine" selected>Fine (default, slower)</option><option value="fast">Fast (coarse)</option></select></label> <button id="hubremesh" hidden title="Run the fine rotor re-mesh again">Re-mesh rotor finely</button> <span id="hubmeshmsg" class="hint"></span></div>
     <div id="hjob" class="card info" hidden><span id="hjobmsg"></span> <button id="hcancel">Cancel</button></div>
     <div id="statout" class="statout"></div>
     <div id="checkout" class="statout"></div>
@@ -66,8 +68,8 @@
   <details class="fold" id="generatefold"><summary class="coll"><b>Generate counterweight</b> <span class="w">added material · axial band · cell · leftover tolerance · export</span></summary>
   <section id="generate">
     <h2>2c · Generate counterweight</h2>
-    <p class="hint">Adds one connected piece of the added material, touching the hub, inside the Boundary and the axial band, that cancels hub + orbiting load (static).</p>
-    <div class="row"><label title="Where along the axis material may go">Axial band <select id="bandmode"><option value="auto">auto: hub next to the pin</option><option value="face">planar face + thickness</option><option value="typed">typed start / end</option></select></label>
+    <p class="hint">Adds one connected piece of the added material, touching the rotor, inside the Boundary and the axial band, that cancels rotor + orbiting load (static). For the swinglink crescent and two rotor counterweights (static + couple) use <b>Rotor balance</b> below.</p>
+    <div class="row"><label title="Where along the axis material may go">Axial band <select id="bandmode"><option value="auto">auto: rotor next to the pin</option><option value="face">planar face + thickness</option><option value="typed">typed start / end</option></select></label>
       <span id="bandface" hidden><button data-pick="band" title="Click a planar face square to the axis">pick face</button> <label title="Thickness along the axis direction from the face (sign = side)">t <input id="bandt" type="number" step="any" placeholder="mm"> mm</label></span>
       <span id="bandtyped" hidden><label title="Band start, mm along the axis from the axis point">from <input id="band0" type="number" step="any" placeholder="mm"></label> <label title="Band end, mm along the axis from the axis point">to <input id="band1" type="number" step="any" placeholder="mm"></label></span></div>
     <div id="bandmsg" class="hint"></div>
@@ -78,8 +80,28 @@
     <div id="gjob" class="card info" hidden><span id="gjobmsg"></span> <progress id="gprog" max="1" value="0"></progress> <button id="gcancel">Cancel</button></div>
     <div id="genout" class="statout"></div>
     <div class="row" id="genexp" hidden><label title="Export the generated piece in absolute model coordinates, mm">Export <select id="expfmt"><option value="stl" selected>STL (binary)</option><option value="stla">STL (ASCII)</option><option value="step">STEP AP214 (faceted)</option></select></label>
-      <label id="exphubl" title="STEP only: also write the hub (its tessellation) as a separate body"><input id="exphub" type="checkbox"> with hub</label> <button id="genexport">Export piece</button> <span id="expmsg" class="hint"></span></div>
+      <label id="exphubl" title="STEP only: also write the rotor (its tessellation) as a separate body"><input id="exphub" type="checkbox"> with rotor</label> <button id="genexport">Export piece</button> <span id="expmsg" class="hint"></span></div>
     <div id="xjob" class="card info" hidden><span id="xjobmsg"></span> <progress id="xprog" max="1" value="0"></progress> <button id="xcancel">Cancel</button></div>
+  </section>
+  </details>
+  <details class="fold" id="rotorfold"><summary class="coll"><b>Rotor balance</b> <span class="w">swinglink crescent · two rotor counterweights · static + couple · smooth STEP</span></summary>
+  <section id="rotorsec">
+    <h2>2d · Rotor balance (scroll pump)</h2>
+    <p class="hint">Generates a crescent on the swinglink that balances the orbiting unit, and two rotor counterweights at opposite ends of the rotor that correct the static imbalance and the couple of the rotor together with the orbiting load. The two counterweights stay 180° apart in general; their masses may differ. Each piece stays inside its own clearance volume.</p>
+    <div id="rotroles"></div>
+    <div id="rotmiss" class="hint bad"></div>
+    <div class="row"><label title="Where the orbiting unit's mass acts: its modelled position, or a point on the drive-pin axis at the pin's e and angle (Rotor static balance ▸ drive pin)">Orbit position <select id="rotorbit"><option value="model">as modelled</option><option value="pin">from the drive pin (e, angle)</option></select></label></div>
+    <h3 class="hint">Parts not in the file</h3>
+    <table id="rotextra" class="rot-x"><thead><tr><th>Name</th><th>Mass g</th><th>Rides with</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="row"><button id="rotaddx" title="Add a part that is not in the file as a mass riding with the orbiting unit or the swinglink">+ Add a mass</button></div>
+    <h3 class="hint">Materials of the generated pieces</h3>
+    <div id="rotmats"></div>
+    <div class="row"><button id="rotgen" class="primary" title="Fit the three pieces in a worker">Generate</button> <span id="rotmsg" class="hint"></span></div>
+    <div id="rjob" class="card info" hidden><span id="rjobmsg"></span> <button id="rcancel">Cancel</button></div>
+    <div id="rotout" class="statout"></div>
+    <div class="row" id="rotvoxl" hidden><label title="Show the voxel result each piece was fitted in (preview only; the pieces themselves are smooth)"><input type="checkbox" id="rotvox"> Voxel preview</label></div>
+    <div class="row"><button id="rotexport" disabled title="Finished swinglink (crescent joined to the central portion) + rotor counterweights A and B as smooth solids (planes and cylinders), mm, model coordinates">Export STEP (smooth solids)</button> <span id="rotexpmsg" class="hint"></span></div>
+    <div id="rxjob" class="card info" hidden><span id="rxjobmsg"></span> <progress id="rxprog" max="1" value="0"></progress> <button id="rxcancel">Cancel</button></div>
   </section>
   </details>
   <details class="fold" id="advanced"><summary class="adv"><b>Advanced</b> <span class="what">import options · tools · optimiser · body table · export · about</span></summary>
@@ -111,12 +133,13 @@
   <section>
     <details id="about"><summary>About</summary>
       <p class="hint">Rotating Assembly Balancer, an alpha tool: STEP import, static / couple balance, counterweight set-up, generation and check.</p>
-      <p class="hint" id="aboutstep"><b>STEP export of the generated piece is faceted</b> for now: planar triangles (FACETED_BREP of planar faces), not B-spline surfaces. NX imports it as a faceted or sewn solid. Each body is welded and checked closed before writing (with the hub, the hub is a closed solid too, or a clearly named reference surface if its mesh cannot be closed); read with plain OpenCascade its volume matches the in-app mesh to ~1e-14 (not yet checked in NX). STL export is the same triangles. Both are in mm, in absolute model coordinates, so the piece lands in place.</p>
+      <p class="hint" id="aboutstep"><b>STEP export of the generated piece is faceted</b> for now: planar triangles (FACETED_BREP of planar faces), not B-spline surfaces. NX imports it as a faceted or sewn solid. Each body is welded and checked closed before writing (with the rotor, the rotor is a closed solid too, or a clearly named reference surface if its mesh cannot be closed); read with plain OpenCascade its volume matches the in-app mesh to ~1e-14 (not yet checked in NX). STL export is the same triangles. Both are in mm, in absolute model coordinates, so the piece lands in place.</p>
+      <p class="hint" id="aboutrotor"><b>Rotor balance STEP export is smooth</b> (0.2.0-alpha.9): the swinglink crescent and the two rotor counterweights are annular sectors rebuilt as exact solids (planes and cylinders, MANIFOLD_SOLID_BREP) with the reconstruction code of the 3D PDF Extractor and opencascade.js (LGPL-2.1, loaded on first export, ~50 MB). The crescent is joined to the swinglink central portion read from its own STEP B-rep. The voxel result is a preview only.</p>
       <p class="hint">STL import: binary or ASCII, up to 256 MB / 5 M triangles, parsed in a worker; choose the STL units (default mm). An imported STL gets the Counterweight (existing) role and the added-material density, so a re-imported piece is checked in check mode.</p>
     </details>
   </section>
   </details>
-  <footer>Client-side only — files never leave this browser. <a href="THIRD_PARTY.md">Licenses</a> · <a href="https://github.com/kovacsv/occt-import-js">occt-import-js source</a></footer>
+  <footer>Client-side only — files never leave this browser. <a href="THIRD_PARTY.md">Licenses</a> · <a href="https://github.com/kovacsv/occt-import-js">occt-import-js source</a> · <a href="https://github.com/donalffons/opencascade.js">opencascade.js source</a></footer>
 </aside>
 <div id="view"></div>
 </main>
@@ -125,7 +148,7 @@
   <h2 id="reqtitle">Before you start</h2>
   <div class="lead"><b>Set the masses first.</b> Check each part's density, or type its mass, in the parts list.</div>
   <div>Balancing needs:</div>
-  <ul id="reqlist"><li><span class="bl">•</span><span>Densities or masses <small>for every part</small></span></li><li><span class="bl">•</span><span>Spin axis</span></li><li><span class="bl">•</span><span>Hub <small>the rotor to balance</small></span></li><li><span class="bl">•</span><span>Boundary <small>the counterweight must stay inside it</small></span></li><li><span class="bl">•</span><span>Drive pin <small>if the assembly has one</small></span></li></ul>
+  <ul id="reqlist"><li><span class="bl">•</span><span>Densities or masses <small>for every part</small></span></li><li><span class="bl">•</span><span>Spin axis</span></li><li><span class="bl">•</span><span>Rotor <small>the part (or parts) to balance</small></span></li><li><span class="bl">•</span><span>Boundary <small>the counterweight must stay inside it</small></span></li><li><span class="bl">•</span><span>Drive pin <small>if the assembly has one</small></span></li></ul>
   <div class="btns"><button id="reqcancel">Cancel</button><button id="reqgo" class="primary">Continue</button></div>
 </div></div>
 <script type="module" src="src/app.js"></script>

@@ -23,7 +23,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
     const gq = () => p.evaluate(() => document.querySelector('#guide .g-q')?.textContent || '');
     try {
       await p.goto(url);
-      check('version 0.2.0-alpha.8 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.8');
+      check('version 0.2.0-alpha.9 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.9');
       check('no Start Balance before import', !(await vis('#startbal')));
       await p.setInputFiles('#file', FIX);
       await p.waitForFunction(() => /bodies ·/.test(document.querySelector('#status').textContent), null, { timeout: 60000 });

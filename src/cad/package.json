@@ -1,0 +1,1 @@
+{ "type": "commonjs", "description": "Classic-script code shared by the CAD export worker (importScripts) and the Node tests (require)." }

@@ -204,16 +204,20 @@ export function exportAssemblyCG(cg, bodies, sels = []) {
 // Apply saved densities / on flags and restore the assembly CG onto `current` (mutated in place).
 // Then apply holdStale as load-completion would, so a stale restore cannot become current.
 export function restoreSession(session, current) {
-  const densMatch = matchBodies(Array.isArray(session.bodies) ? session.bodies : [], current); let rejected = 0;
+  const densMatch = matchBodies(Array.isArray(session.bodies) ? session.bodies : [], current); let rejected = 0, legacy = 0;
   for (let si = 0; si < densMatch.map.length; si++) {
     const ci = densMatch.map[si], b = (session.bodies || [])[si];
     if (ci >= 0 && b) {
       // H4: only schema-valid fields are applied (src/session-schema.js); 0.2.0 role and material are optional
       const { o, bad } = cleanBody(b); rejected += bad;
+      // 0.2.0-alpha.9: the row checkbox only shows / hides a body. In an older session an unticked body was left out
+      // of the residuals (and of check mode); an unticked Part or Counterweight (existing) becomes Ignore so the numbers stay.
+      if (session.bodyVisibility !== 'display' && o.on === false && ['', 'cw'].includes(o.role ?? current[ci].role ?? '')) { o.role = 'ignore'; legacy++; }
       Object.assign(current[ci], o);
     }
   }
-  const roleNotes = normalizeRoles(current); if (rejected) roleNotes.push(`${rejected} invalid body field${rejected > 1 ? 's' : ''} ignored`);
+  const roleNotes = normalizeRoles(current);
+  if (legacy) roleNotes.push(`${legacy} hidden bod${legacy > 1 ? 'ies' : 'y'} from an older session set to Ignore (the checkbox now only hides a body)`); if (rejected) roleNotes.push(`${rejected} invalid body field${rejected > 1 ? 's' : ''} ignored`);
   const j = session.assemblyCG;
   // L12: an assembly CG that fails the schema (c not 3 finite numbers, mass not a finite number or null, bodies not an
   // array) is rejected as a whole with a note; restore never throws on it

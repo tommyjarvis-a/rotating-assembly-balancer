@@ -26,7 +26,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FX = path.join(__dirnam
     const hjobShown = () => p.evaluate(() => !document.querySelector('#hjob').hidden);
     try {
       await p.goto(url);
-      check('version 0.2.0-alpha.8 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.8');
+      check('version 0.2.0-alpha.9 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.9');
       check('Hub mesh select: Fine (default) and Fast (coarse)', await p.inputValue('#hubmesh') === 'fine' && (await p.locator('#hubmesh option').allTextContents()).join('|') === 'Fine (default, slower)|Fast (coarse)');
       let t0 = Date.now(); await load(CUSTOM ? process.env.STP : FX); const tImp = (Date.now() - t0) / 1000;
       if (CUSTOM) {
@@ -44,16 +44,16 @@ const url = process.argv[2] || 'http://localhost:8765/', FX = path.join(__dirnam
         check('Cancel stops it: import mesh used, message + "Re-mesh hub finely" shown', !await hjobShown() && h.isImport && !h.fine && /cancelled/.test(await p.textContent('#hubmeshmsg')) && await p.isVisible('#hubremesh'), await p.textContent('#hubmeshmsg'));
         await p.click('#hubremesh'); await waitFine(); h = await hub();
         check('retry: hub mass properties from the fine mesh (2 passes + Richardson), never coarser than the import mesh', h.isFine && h.mesh.fine && h.mesh.passes === 2 && /fine mesh: .*2 passes \+ Richardson/.test(await p.textContent('#hubmeshmsg')), JSON.stringify(h.mesh));
-        check('body table source says "fine hub mesh"', /fine hub mesh/.test(await p.textContent('#bodies')));
+        check('body table source says "fine hub mesh"', /fine (?:hub|rotor) mesh/.test(await p.textContent('#bodies')));
         await p.selectOption('#hubmesh', 'fast'); h = await hub();
-        check('Fast (coarse): hub back on the import mass properties, no job', h.isImport && !await hjobShown() && /Fast: the hub uses its import mesh/.test(await p.textContent('#hubmeshmsg')));
+        check('Fast (coarse): hub back on the import mass properties, no job', h.isImport && !await hjobShown() && /Fast: the (?:hub|rotor) uses its import mesh/.test(await p.textContent('#hubmeshmsg')));
         await p.selectOption('#hubmesh', 'fine'); h = await hub();
         check('Fine again: cached fine result, instant (no job)', h.isFine && !await hjobShown());
         // ---- session ----
         await p.selectOption('#hubmesh', 'fast');
         const [dl] = await Promise.all([p.waitForEvent('download'), p.click('[data-exp="json"]')]);
         const sess = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-        check('session saves hubMesh', sess.balance.hubMesh === 'fast' && sess.version === '0.2.0-alpha.8', sess.balance.hubMesh);
+        check('session saves hubMesh', sess.balance.hubMesh === 'fast' && sess.version === '0.2.0-alpha.9', sess.balance.hubMesh);
         await p.selectOption('#hubmesh', 'fine'); const f1 = path.join(tmp, 's1.json'); fs.writeFileSync(f1, JSON.stringify(sess));
         await p.setInputFiles('#file', f1); await p.waitForTimeout(500);
         check('session restore applies Fast', await p.inputValue('#hubmesh') === 'fast' && (await hub()).isImport);
@@ -66,7 +66,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FX = path.join(__dirnam
         // ---- L24 (alpha.7): Cancel drops a Generate queued behind the re-mesh; the re-mesh carries on, nothing is generated ----
         const startQueued = then => p.evaluate(async then => { const b = rab.st.bodies.find(b => b.name === 'hub'); b.fine = null; b.fineState = ''; const s = document.querySelector(`select[data-role="${rab.st.bodies.findIndex(b => b.name === 'hub')}"]`); s.value = 'hub'; s.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 30)); document.querySelector('#gen').click(); const r = { hjob: !document.querySelector('#hjob').hidden, gjob: !document.querySelector('#gjob').hidden, gjobmsg: document.querySelector('#gjobmsg').textContent, gen: document.querySelector('#gen').disabled }; if (then) document.querySelector(then).click(); return r; }, then);
         const q1 = await startQueued('#gcancel');
-        check('L24: a queued Generate shows the generator card with Cancel ("waiting for the fine hub mesh"), Generate disabled', q1.hjob && q1.gjob && q1.gen && /waiting for the fine hub mesh/.test(q1.gjobmsg), JSON.stringify(q1));
+        check('L24: a queued Generate shows the generator card with Cancel ("waiting for the fine hub mesh"), Generate disabled', q1.hjob && q1.gjob && q1.gen && /waiting for the fine (?:hub|rotor) mesh/.test(q1.gjobmsg), JSON.stringify(q1));
         const q2 = await p.evaluate(() => ({ msg: document.querySelector('#genmsg').textContent, gjob: !document.querySelector('#gjob').hidden, hjob: !document.querySelector('#hjob').hidden, gen: document.querySelector('#gen').disabled }));
         check('L24: generator Cancel drops the queued run (message), the re-mesh carries on', /cancelled/.test(q2.msg) && !q2.gjob && !q2.gen && (q2.hjob || (await hub()).isFine), JSON.stringify(q2));
         await waitFine(); await p.waitForTimeout(300);
@@ -83,12 +83,12 @@ const url = process.argv[2] || 'http://localhost:8765/', FX = path.join(__dirnam
         check('L24: cancelling the re-mesh instead starts the queued run on the import mesh', q3.gjob && (await hub()).isImport && await p.evaluate(() => rab.st.bodies.some(b => b.generated)), JSON.stringify(q3));
         await p.evaluate(() => { const b = rab.st.bodies.find(b => b.name === 'hub'); b.fine = null; b.fineState = ''; });
         await p.evaluate(async () => { const s = document.querySelector(`select[data-role="${rab.st.bodies.findIndex(b => b.name === 'hub')}"]`); s.value = 'hub'; s.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 30)); document.querySelector('#gen').click(); });
-        check('Generate during a re-mesh is queued (message), then runs on the fine hub', /waiting for the fine hub mesh/.test(await p.textContent('#genmsg')), await p.textContent('#genmsg'));
+        check('Generate during a re-mesh is queued (message), then runs on the fine hub', /waiting for the fine (?:hub|rotor) mesh/.test(await p.textContent('#genmsg')), await p.textContent('#genmsg'));
         await p.waitForFunction(() => { const v = document.querySelector('#genverdict'), b = rab.st.bodies.find(b => b.role === 'hub'); return (b && b.vol === b.fine?.vol && document.querySelector('#gjob').hidden && v && v.dataset.v !== 'pending') || /generator:/.test(document.querySelector('#genmsg').textContent); }, null, { timeout: 180000 });
         check('… generated with the fine hub: PASS', (await hub()).isFine && (await p.textContent('#genverdict')) === 'PASS', await p.textContent('#genverdict'));
         // ---- L16 hub label agrees with the measured gap; L19 hub + piece STEP: both closed solids ----
         const gm = await p.evaluate(() => rab.st.gen.meta), hl = await p.textContent('#genhub');
-        check('L16: hub label follows the measured gap ("touches" only at ≤ 0.001 cell, else "seated … within the contact tolerance")', gm.hubGap <= 1e-3 * gm.cell ? /touches the hub/.test(hl) : /seated on the hub/.test(hl), `${hl} · gap ${gm.hubGap}`);
+        check('L16: hub label follows the measured gap ("touches" only at ≤ 0.001 cell, else "seated … within the contact tolerance")', gm.hubGap <= 1e-3 * gm.cell ? /touches the (?:hub|rotor)/.test(hl) : /seated on the (?:hub|rotor)/.test(hl), `${hl} · gap ${gm.hubGap}`);
         await p.selectOption('#expfmt', 'step'); await p.setChecked('#exphub', true);
         const [dx] = await Promise.all([p.waitForEvent('download', { timeout: 120000 }), p.click('#genexport')]); const sx = fs.readFileSync(await dx.path(), 'latin1'), em = await p.textContent('#expmsg');
         check('L19: hub + piece STEP: two closed FACETED_BREPs, no reference shell, message says so', (sx.match(/CLOSED_SHELL/g) || []).length === 2 && !/OPEN_SHELL/.test(sx) && /as closed solids/.test(em), em);
