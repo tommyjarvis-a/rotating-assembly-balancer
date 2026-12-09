@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.2.0-alpha.10 — 2026-12-09 (alpha, branch only — not merged, tagged or deployed)
+
+Next build (work order `rab-next-build`, approved by Steven 2026-12-09 7:45 AM ET). Base: live 0.2.0-alpha.9 (d78a59e).
+Tests and screenshots use the made-up `test/fixtures/rotor-usecase.stp`; `test.stp` is not in the repo.
+- **Leftover "Hub" wording → "Rotor"**: the generate prompt ("set a Rotor and one Boundary to generate"), the band notes
+  ("rotor full axial extent …", "rotor axial extent within ±…° of the drive pin"), the fine re-mesh progress
+  ("Rotor fine mesh: …"), and the remaining generator / mesh / session messages. Internal ids stay `hub`, so older
+  sessions load unchanged.
+- **Parts list**: drag a row to reorder (the manual order; with a column sort on, a drag switches the list to that
+  order plus the move); drag onto a member row or onto the middle of a group row to put a body in that group, onto an
+  ungrouped row to take it out; a group row drags as a block. Alt+↑ / Alt+↓ move the selected rows. **Rename** a body
+  or a group (double-click the name, F2, or Rename; names are unique, 1–80 characters, always escaped). A renamed body
+  keeps its import name as its identity, so a saved session reloads onto a fresh import of the STEP. **Add to group…**
+  and **Remove from group** change one group's membership without ungrouping the rest; **Ungroup** dissolves the
+  group. **Remove part** (or Delete) takes parts out of the list and the 3-D view — not hidden, not Ignore; the
+  residuals change; Undo puts them back. Grouped rows are indented 30 px under a tree guide line (alpha.9: 16 px).
+- **Known mass** for a part or a whole group, in kg or lb. A part's density = mass / volume. A group's density =
+  known mass / the group's net material volume, one average density on the members (members with their own known
+  mass keep it; Boundary / clearance-space members are regions and are left out). The known mass follows membership
+  changes and the fine rotor volume; typing a density or picking a material on a member replaces it.
+- **CG reference point**: "Pick reference point" under Calculate CG; the readout then gives X, Y, Z relative to that
+  point along model X, Y, Z and says which reference is in use, with the absolute WCS values on the line below;
+  "Use WCS origin" goes back to (0, 0, 0) (the default). The point is drawn in the view. Exports keep the absolute
+  `c` and add `relative` (JSON) / "rel" rows (CSV).
+- **Point snapping and hover**: picking the CG reference, the axis point ("pick on model") or the two axis points
+  shows a snap filter in the 3-D view — End point, Arc centre, Mid point, Surface point (all on by default; the
+  surface point is the fallback when no edge feature is near). B-rep edges are rebuilt from the mesh (edges between
+  different B-rep faces, chained into CAD edges; dihedral > 30° for STL). As the mouse moves, the edge and the point a
+  click would select are highlighted with a label (e.g. "Arc centre · r 20 mm · Rotor core"); face picks (cylinder,
+  circle edge, plane normal, band face, drive pin) highlight the B-rep face under the pointer.
+- **Save** in the header (also Ctrl/⌘+S): writes the session file — parts with their names, list order, groups, known
+  masses, removed parts, CG reference, and everything the session already held. Drop it back in to continue; older
+  session files still load (the new fields are optional and schema-checked). "Parameters JSON" under Advanced writes
+  the same file.
+- **Undo / Redo** in the header (Ctrl/⌘+Z, Ctrl/⌘+Shift+Z or Ctrl+Y outside text boxes) for this build's list and set-up
+  edits: reorder, rename, grouping (group, add, remove, ungroup), remove part, known mass, CG reference. Each undo
+  reverts only what that edit changed; the button tooltip names the edit. Loading a session starts a fresh history.
+  The optimiser's Undo under Advanced is unchanged and separate.
+- **Walkthrough additions** (Steven, 2026-12-09 8:50 AM ET, work order `rab-alpha10-walkthrough-additions`):
+  - **Guided setup** opens on a choice: **Rotor balance** or the older **Single counterweight** flow. The rotor-balance
+    guide (6 steps) assigns Rotor and Driveshaft, Swinglink centre and Orbiting unit, then Crescent space, Rotor CW
+    space A and Rotor CW space B (one body each), the drive pin, and the spin axis, and ends with a summary and
+    "Open Rotor balance". It needs no Boundary. The drive-pin step says the pin is picked as a cylindrical face and that
+    the Drive pin body itself belongs with the Driveshaft (there is still no drive-pin role). The guide opens with
+    nothing selected (alpha.9 could open with an unrelated body selected). In the single-counterweight flow "Set as
+    rotor" is the primary button on the rotor step and "Add as counterweight" is a plain button. Back from step 1 returns
+    to the choice; "Skip guide — use all controls" is on every step. Start Balance's requirements popup lists the
+    rotor-balance roles and says Boundary is for the older flow only.
+  - **Role dropdown**: Role sits above Material at full column width, so "Swinglink centre", "Crescent space",
+    "Rotor CW space A/B" and "Counterweight (existing)" show in full (alpha.9 cut them off).
+  - **"CW space A / B" → "Rotor CW space A" / "Rotor CW space B"** (ids `clra`, `clrb` unchanged; older sessions load).
+  - **Rotor static balance readout**: the rotor shows once ("Rotor (17 bodies)", not "Rotor Rotor (17 bodies)"); when
+    rotor-balance roles are assigned the "Needed counterweight" row is labelled as the older single-counterweight
+    result and points to Rotor balance for the rotor-balance result. The calculation and the row are unchanged.
+- Out of scope, unchanged: role meanings (Part counts in Spin axis & residuals and is stationary in Rotor balance);
+  the drive pin stays a picked cylinder.
+- Tests: `test/parts-a10.test.mjs` (order, rename identity, known mass, CG reference, undo snapshots, session schema,
+  snapping), `tools/ui-smoke-alpha10.cjs` (browser).
+
 ## 0.2.0-alpha.9 — 2026-12-08 (alpha, branch only — not merged, tagged or deployed)
 
 Rotor use case (work order `rab-rotor-usecase`). For the general case, not for one assembly; the example file

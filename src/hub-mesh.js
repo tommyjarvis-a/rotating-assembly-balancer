@@ -35,7 +35,7 @@ export function remeshBody(occt, buf, index, { expect = null, progress = () => {
   const text = latin1(buf), table = solidTable(text);
   let data;
   if (table && !table.assembly && table.solids.length > index && (!expect?.count || table.solids.length === expect.count)) data = table.solids.length === 1 ? buf : unlatin1(subsetStep(text, table, [table.solids[index].id]));
-  else throw new Error('this file has assembly structure or its solids do not map onto the bodies; the fine hub mesh needs a plain multi-solid or single-solid STEP');
+  else throw new Error('this file has assembly structure or its solids do not map onto the bodies; the fine rotor mesh needs a plain multi-solid or single-solid STEP');
   const read = (p, label) => {
     if (cancelled()) throw new Error('cancelled');
     progress(label); const r = occt.ReadStepFile(data, { linearUnit: 'millimeter', ...p });
@@ -44,17 +44,17 @@ export function remeshBody(occt, buf, index, { expect = null, progress = () => {
   };
   const bb0 = expect?.bbox, diag = bb0 ? Math.hypot(bb0[3] - bb0[0], bb0[4] - bb0[1], bb0[5] - bb0[2]) : null;
   let s = 1, P = null, base = null;
-  if (diag == null) { const pr = read({ linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.01, angularDeflection: 0.5 }, 'Hub: probe'); const b = bboxes([pr])[0]; return remeshBody(occt, buf, index, { expect: { ...expect, bbox: b }, progress, L, cancelled }); }
+  if (diag == null) { const pr = read({ linearDeflectionType: 'bounding_box_ratio', linearDeflection: 0.01, angularDeflection: 0.5 }, 'Rotor: probe'); const b = bboxes([pr])[0]; return remeshBody(occt, buf, index, { expect: { ...expect, bbox: b }, progress, L, cancelled }); }
   for (let i = 0; i < L.tries; i++) {
-    P = hubParams(diag, s, L, expect?.mesh); base = read(P.base, `Hub fine mesh: pass 1 of 2 (deflection ${+P.base.linearDeflection.toPrecision(3)} mm)`);
+    P = hubParams(diag, s, L, expect?.mesh); base = read(P.base, `Rotor fine mesh: pass 1 of 2 (deflection ${+P.base.linearDeflection.toPrecision(3)} mm)`);
     const t = triCounts([base])[0]; if (t * L.refine * 1.1 <= L.maxFine) break;
     s *= Math.max(L.grow, t * L.refine * 1.1 / L.maxFine); base = null;
   }
-  if (!base) throw new Error('the hub is too large for the fine triangle budget');
+  if (!base) throw new Error('the rotor is too large for the fine triangle budget');
   const bb = bboxes([base])[0], tol = 0.02 * diag + 1e-6;
-  if (bb0 && !bb.every((v, j) => Math.abs(v - bb0[j]) <= tol)) throw new Error('the re-meshed solid does not match the hub body (bounding box)');
-  const fine = read(P.fine, `Hub fine mesh: pass 2 of 2 (deflection ${+P.fine.linearDeflection.toPrecision(3)} mm, ≈${Math.round(4.4 * triCounts([base])[0] / 1e3)} k triangles)`);
-  progress('Hub fine mesh: mass properties');
+  if (bb0 && !bb.every((v, j) => Math.abs(v - bb0[j]) <= tol)) throw new Error('the re-meshed solid does not match the rotor body (bounding box)');
+  const fine = read(P.fine, `Rotor fine mesh: pass 2 of 2 (deflection ${+P.fine.linearDeflection.toPrecision(3)} mm, ≈${Math.round(4.4 * triCounts([base])[0] / 1e3)} k triangles)`);
+  progress('Rotor fine mesh: mass properties');
   const mm = m => meshMoments(m.attributes.position.array, m.index.array);
   const c = mm(base), f = mm(fine), vol = richardson(c, f);
   let unc = meshUnc(c, f, vol), fu = null; try { fu = fileUncertainty(text); } catch { }

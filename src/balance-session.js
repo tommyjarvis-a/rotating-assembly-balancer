@@ -29,6 +29,6 @@ export function restoreBalance(j, bodies) {
   if (j.tol && (j.tol.kind === 'gmm' || j.tol.kind === 'G')) out.tol = { kind: j.tol.kind, value: Number.isFinite(+j.tol.value) && j.tol.value !== null ? +j.tol.value : null };
   const cb = cleanBand(j.band), cg = cleanGenSettings(j.gen); out.band = cb.o; out.gen = cg.o;
   if (cb.bad + cg.bad) notes.push(`${cb.bad + cg.bad} invalid generator setting${cb.bad + cg.bad > 1 ? 's' : ''} ignored`);
-  if (j.hubMesh !== undefined) { if (HUB_MESH_MODES.includes(j.hubMesh)) out.hubMesh = j.hubMesh; else notes.push('invalid hub mesh setting ignored (Fine used)'); }
+  if (j.hubMesh !== undefined) { if (HUB_MESH_MODES.includes(j.hubMesh)) out.hubMesh = j.hubMesh; else notes.push('invalid rotor mesh setting ignored (Fine used)'); }
   return { bal: out, notes };
 }

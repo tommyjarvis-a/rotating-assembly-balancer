@@ -272,7 +272,7 @@ Section **2c · Generate counterweight** (needs one Hub and one Boundary; the dr
 
 ## Fine hub mesh and the CAD-tolerance floor (0.2.0-alpha.6)
 
-The hub sets the imbalance, so by default (*Hub mesh: Fine*) it is re-meshed on its own when it gets the Hub role:
+The rotor sets the imbalance, so by default (*Rotor mesh: Fine*) it is re-meshed on its own when it gets the Rotor role:
 a STEP subset holding just that solid, two passes (deflection 2.5e-4 × the hub's bbox diagonal and 0.07 rad, then
 d/4 and half the angle — never coarser than the import mesh), Richardson extrapolation, up to 2.5 M triangles in the
 fine pass, in a worker with progress and Cancel (the generator waits for it). Only the hub's mass properties change;
@@ -298,16 +298,41 @@ block, collapsed Hub static balance / Generate / Advanced folds, and a Start Bal
 popup and an optional 5-step guided setup (rotor & counterweights, drive pin, spin axis, boundary, generate). Every
 control is still available ("Skip guide — use all controls").
 
+## Parts list, known mass, CG reference, Save, Undo (0.2.0-alpha.10)
+
+- **Guided setup (Start Balance)** opens on a choice. *Rotor balance* walks through Rotor + Driveshaft, Swinglink centre +
+  Orbiting unit, Crescent space + Rotor CW space A / B, the drive pin (picked as a cylindrical face; the Drive pin body
+  belongs with the Driveshaft), and the spin axis, then opens Rotor balance; no Boundary is needed. *Single
+  counterweight (older flow)* is the previous five-step guide with a Boundary. "Skip guide — use all controls" is on
+  every step.
+- **Role labels** show in full in the list ("Swinglink centre", "Crescent space", "Rotor CW space A / B").
+- In the Rotor static balance readout the "Needed counterweight" row is the older single-counterweight result (labelled
+  as such when rotor-balance roles are assigned); the rotor-balance result is in Rotor balance.
+
+- **Organise the parts list**: drag rows to reorder (manual order); drop on a member row or the middle of a group row
+  to join that group, on an ungrouped row to leave it. Double-click a name (or F2 / Rename) to rename a body or a
+  group. "Add to group…" / "Remove from group" change one group's members; "Ungroup" dissolves it. "Remove part"
+  (Delete) takes the selected parts out of the list and the view (not hide, not Ignore).
+- **Known mass**: select one part or one whole group, type the measured mass (kg or lb), Set. A group gets one average
+  density = mass / group volume on its members.
+- **CG reference**: "Pick reference point" under Calculate CG, then click an edge end, arc centre, edge mid point or
+  surface point (snap filter in the 3-D view; the element a click would select is highlighted as you move). The CG
+  readout is then relative to that point along model X, Y, Z. "Use WCS origin" returns to (0, 0, 0). The axis point
+  pick uses the same snapping.
+- **Save** (header, Ctrl/⌘+S) writes the session (.json, including order, names, groups, known masses, removed parts
+  and the CG reference); drop it back in after the STEP to continue. **Undo / Redo** (header) cover these list and
+  set-up edits.
+
 ## Rotor use case (0.2.0-alpha.9)
 
 For an orbiting-scroll compressor: driveshaft on the pump axis, rotor pressed on the shaft, a swinglink on the
 drive pin carrying the orbiting unit (scroll, tip seal and what rides with them).
 1. Give the roles in the parts list (a group can get a role in one go): **Rotor** (any number of bodies),
    **Driveshaft**, **Swinglink centre** (the central portion you supply), **Orbiting unit**, and the three clearance
-   bodies **Crescent space**, **CW space A**, **CW space B** (the space each generated piece may fill).
+   bodies **Crescent space**, **Rotor CW space A**, **Rotor CW space B** (the space each generated piece may fill).
 2. Rotor balance → add any **parts not in the file** as a mass (rides with the orbiting unit or the swinglink) or
    ignore them; choose each piece's material (defaults: crescent = swinglink, counterweights = rotor).
-   CW space A and B are **one disc each**; the disc's bore is the no-go inner area and sets the inner diameter, and
+   Rotor CW space A and B are **one disc each**; the disc's bore is the no-go inner area and sets the inner diameter, and
    through holes in it (rivet holes) are carried into the counterweight that covers them (mass and balance count the
    missing material). The crescent space may be any cylindrical-in-character shape (steps, flats and pockets are no-go);
    holes in it are optional and handled the same way.
@@ -321,7 +346,7 @@ drive pin carrying the orbiting unit (scroll, tip seal and what rides with them)
 Check from the command line on any file with the same body names: `node tools/rotor-check.mjs file.stp --out out.stp`
 (prints the leftover static / couple from the solver and from the exported solids' exact OCC properties).
 
-## Limitations (0.2.0-alpha.9)
+## Limitations (0.2.0-alpha.10)
 
 - The generator is static only (one correction plane); the solver API (`correctionTarget` in `src/statics.js`) takes
   a list of correction planes for two-plane later. The orbiting

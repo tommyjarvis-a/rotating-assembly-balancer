@@ -1,5 +1,5 @@
 import { KGM3, add, scale, derive, eig3, zero, assemblyCG } from './mass.js';
-import { uniqueNames, bodyBBox, bodyRef, restoreSession, exportAssemblyCG, cgKey as sessionKey, holdStale } from './bodies.js';
+import { uniqueNames, bodyBBox, bodyRef, matchBodies, restoreSession, exportAssemblyCG, cgKey as sessionKey, holdStale } from './bodies.js';
 import { frame, imbalance, twoPlane, axisNames } from './imbalance.js';
 import { makeTool, toolMoments, valid, eulerZYX, PARAMS, COMMON_PARAMS } from './tools.js';
 import { fitCylinder, fitLoop, faceOf, makeAxis, canon } from './fit.js';
@@ -22,13 +22,17 @@ import { meshMoments } from './mass.js';
 import { safeName } from './mesh-export.js';
 import { GEN_SESSION_MAX, packGenerated, unpackGenerated, genDefaultTol } from './gen-session.js';
 import { createUI, sortOrder, bodyInfoHtml } from './ui.js';
+import { validName, idName, manualOrder, blockOrder, moveItems, massToG, knownDensity, knownText, cleanKnown, cleanCgRef, relativeTo, cleanList, snapshot, snapDiffers, applySnapshot, createHistory } from './parts.js';
+import { brepEdges, snapAt, SNAP_LABEL, SNAP_DEFAULT } from './snap.js';
 
-const VERSION = '0.2.0-alpha.9', $ = s => document.querySelector(s);
+const VERSION = '0.2.0-alpha.10', $ = s => document.querySelector(s);
 // Without WebGL (blocked, no GPU and no software fallback) everything but the 3-D view still works.
 let view; try { view = createView($('#view')); } catch (e) {
   view = new Proxy({}, { get: () => () => null }); queueMicrotask(() => card('err', `<b>3-D view unavailable</b>: WebGL could not start (${esc(e.message)}). Mass properties, balancing and export still work; enable hardware acceleration in the browser settings for the view.`));
 }
-const st = { bodies: [], tools: [], last: null, undo: null, sel: -1, sels: [], axis: { p: [0, 0, 0], d: [0, 0, 1], src: 'Z' }, pick: null, cg: null, bal: BALANCE_DEFAULT(), check: null, gen: null, order: [], ui: { sort: null, file: null } };
+const st = { bodies: [], tools: [], last: null, undo: null, sel: -1, sels: [], axis: { p: [0, 0, 0], d: [0, 0, 1], src: 'Z' }, pick: null, cg: null, bal: BALANCE_DEFAULT(), check: null, gen: null, order: [], ui: { sort: null, file: null, snap: SNAP_DEFAULT() },
+  man: [], cgRef: null, groupKnown: {}, removed: [], removedRefs: [] }; // 0.2.0-alpha.10: manual list order, CG reference, group known masses, removed parts
+const hist = createHistory(); // 0.2.0-alpha.10: list / set-up undo history (src/parts.js)
 const fmt = (v, d = 3) => Math.abs(v) >= 1e5 || (v && Math.abs(v) < 1e-3) ? v.toExponential(d - 1) : (+v.toFixed(d)).toString();
 const status = s => $('#status').textContent = s;
 let ui = null, rotor = null; // src/ui.js (0.2.0-alpha.8) and src/rotor-ui.js (0.2.0-alpha.9), created after the module's functions
@@ -81,7 +85,7 @@ async function loadStl(f) {
   const b = { name: safeName(f.name.replace(/\.stl$/i, ''), 'STL body'), stepName: d.name || '(STL)', product: '', file: f.name, pos: d.pos, idx: d.idx, vol: d.vol, rho, sign: 1, on: true,
     src: am ? 'added material' : 'default', mat: materialId(rho), role: 'cw', faces: [], unc: null, mesh: { tris: d.tris, deflection: 0, coarsened: false, stl: unit } };
   const g = st.bodies.findIndex(x => x.generated), gb = g >= 0 ? st.bodies.splice(g, 1)[0] : null;
-  uniqueNames([b], st.bodies); st.bodies.push(b); if (gb) st.bodies.push(gb);
+  uniqueNames([b], st.bodies); b.origName ??= b.name; st.bodies.push(b); if (gb) st.bodies.push(gb);
   if (d.open || d.nonManifold) card('warn', `${esc(f.name)}: the STL is not a closed solid (${esc(d.open)} open, ${esc(d.nonManifold)} non-manifold edges) — its volume and CG are not reliable.`);
   if (d.flipped) card('info quiet', `${esc(f.name)}: the STL was inside-out; its orientation was flipped.`);
   if (gb) card('warn', `${esc(f.name)}: imported as a Counterweight (existing) while <i>${esc(gb.name)}</i> is still present — both count in check mode; remove one.`);
@@ -106,7 +110,7 @@ async function loadFiles(files) {
       // 0.2.0-alpha.6: keep the File and solid index (fine hub re-mesh) and the import mass properties (Fast, fingerprint)
       r.bodies.forEach((b, i) => { b.role = ''; b.mat = materialId(b.rho); Object.assign(b, { uid: ++uidSeq, srcFile: f, solidIndex: i, fileCount: r.bodies.length, importVol: b.vol, importUnc: b.unc, importMesh: b.mesh }); });
       const g = st.bodies.findIndex(b => b.generated), gb = g >= 0 ? st.bodies.splice(g, 1)[0] : null; // the generated piece stays last
-      uniqueNames(r.bodies, st.bodies); st.bodies.push(...r.bodies); if (gb) st.bodies.push(gb);
+      uniqueNames(r.bodies, st.bodies); for (const b of r.bodies) b.origName ??= b.name; st.bodies.push(...r.bodies); if (gb) st.bodies.push(gb);
       for (const w of r.warn) card('warn', `${esc(f.name)}: ${esc(w)}`);
       for (const w of r.info) card('info quiet', `${esc(f.name)}: ${esc(w)}`);
       const nrem = r.bodies.filter(b => b.sign < 0).length, s = r.stats; st.ui.file = { name: f.name, n: r.bodies.length, tris: s.tris };
@@ -143,6 +147,7 @@ function setAxis(a, src, msg = '', fill = true) {
   $('#axis').value = [...$('#axis').options].some(o => o.value === src) ? src : 'C';
   axmsg(msg); update();
 }
+const cgrefmsg = (m, bad) => { const e = $('#cgrefmsg'); if (e) { e.textContent = m; e.className = 'hint' + (bad ? ' bad' : ''); } };
 const axmsg = (m, bad) => { $('#axmsg').textContent = m; $('#axmsg').className = 'hint' + (bad ? ' bad' : ''); };
 const readComp = el => { if (el.validity.badInput || !String(el.value).trim()) return NaN; const v = Number(el.value); return Number.isFinite(v) ? v : NaN; };
 function typedAxis() {
@@ -199,19 +204,24 @@ const matSel = (b, i) => { const id = b.mat ?? materialId(b.rho); return `<selec
 const openTxt = b => b.unreliable ? `${b.open} open/non-manifold edges (${pct(b.frac)} of edges), volume closure error ${fmt(b.eps, 2)}: mesh not closed, mass properties unreliable` : b.open ? `${b.open} open/non-manifold edges (${pct(b.frac)} of edges) but the mesh closes (volume closure error ${fmt(b.eps, 2)} ≤ 1e-4): mass properties OK` : '';
 // 0.2.0-alpha.9: bodies can be grouped (b.group); a group row selects its members, gives them all one role and shows /
 // hides them together. Every body row keeps its own visibility checkbox (display only).
-const rowHtml = (i, member) => { const b = st.bodies[i]; return `<tr data-row="${i}" class="${st.sels.includes(i) ? 'sel' : ''}${roleOf(b) ? ' role-' + roleOf(b) : ''}${member ? ' gm' : ''}"><td><input type="checkbox" data-on="${i}" ${b.on ? 'checked' : ''} aria-label="Show ${esc(b.name)}"></td>
-    <td title="${esc(b.name)}"><div class="nmc"><span class="n">${esc(b.name)}</span><button class="ib${b.unreliable ? ' warn' : ''}" data-info="${i}" aria-label="Details for ${esc(b.name)}" aria-expanded="false" title="${b.unreliable ? 'Mesh not closed — mass properties unreliable. ' : ''}Details: volume, density, CG, tolerance, mesh">i</button>${b.unreliable ? `<span class="wmark" title="${openTxt(b)}">⚠</span>` : ''}</div><div class="src" data-src="${i}">${srcText(b)}</div></td>
-    <td class="rm"><div class="rmw">${roleSel(b, i)}${matSel(b, i)}</div></td><td><input type="number" step="any" data-rho="${i}" value="${esc(b.rho)}" aria-label="Density of ${esc(b.name)}, kg/m³"></td><td data-mass="${i}">${REGION.has(roleOf(b)) ? '<span class="hint" title="A region, not material">region</span>' : fmt(bmass(b))}</td></tr>`; };
+// 0.2.0-alpha.10: rows drag to reorder (not the generated piece); a double-click on a name renames it; member rows are indented
+// under their group with a tree guide (gm-last: the last member)
+const kmTag = k => k ? `<span class="kmtag" title="Known mass ${esc(knownText(k))}: the density is set from it">⚖ ${esc(knownText(k))}</span>` : '';
+const rowHtml = (i, member, last) => { const b = st.bodies[i]; return `<tr data-row="${i}" class="${st.sels.includes(i) ? 'sel' : ''}${roleOf(b) ? ' role-' + roleOf(b) : ''}${member ? ' gm' : ''}${last ? ' gm-last' : ''}${b.generated ? ' gen' : ''}"${b.generated ? '' : ' draggable="true"'}><td><input type="checkbox" data-on="${i}" ${b.on ? 'checked' : ''} aria-label="Show ${esc(b.name)}"></td>
+    <td title="${esc(b.name)}"><div class="nmc"><span class="n" title="${b.generated ? '' : 'Double-click to rename'}">${esc(b.name)}</span><button class="ib${b.unreliable ? ' warn' : ''}" data-info="${i}" aria-label="Details for ${esc(b.name)}" aria-expanded="false" title="${b.unreliable ? 'Mesh not closed — mass properties unreliable. ' : ''}Details: volume, density, CG, tolerance, mesh">i</button>${b.unreliable ? `<span class="wmark" title="${openTxt(b)}">⚠</span>` : ''}</div><div class="src" data-src="${i}">${srcText(b)}</div></td>
+    <td class="rm"><div class="rmw">${roleSel(b, i)}${matSel(b, i)}</div></td><td><input type="number" step="any" data-rho="${i}" value="${esc(b.rho)}" aria-label="Density of ${esc(b.name)}, kg/m³"></td><td data-mass="${i}">${REGION.has(roleOf(b)) ? '<span class="hint" title="A region, not material">region</span>' : fmt(bmass(b)) + kmTag(b.known)}</td></tr>`; };
 const groupMembers = g => st.bodies.map((b, i) => b.group === g ? i : -1).filter(i => i >= 0);
 function groupRowHtml(g, mem) {
   const roles = new Set(mem.map(i => roleOf(st.bodies[i]))), one = roles.size === 1 ? [...roles][0] : null, on = mem.filter(i => st.bodies[i].on).length;
   const sel = mem.length && mem.every(i => st.sels.includes(i)), col = !!st.ui.collapsed?.[g], mass = mem.reduce((a, i) => a + (REGION.has(roleOf(st.bodies[i])) ? 0 : bmass(st.bodies[i])), 0);
-  return `<tr class="grp${sel ? ' sel' : ''}" data-grp="${esc(g)}"><td><input type="checkbox" data-gon="${esc(g)}" ${on === mem.length ? 'checked' : ''} ${on > 0 && on < mem.length ? 'data-mixed="1"' : ''} aria-label="Show group ${esc(g)}"></td>
-    <td title="Group ${esc(g)}: click to select the whole group"><div class="nmc"><button class="gt" data-gtog="${esc(g)}" aria-expanded="${!col}" aria-label="${col ? 'Expand' : 'Collapse'} group ${esc(g)}">${col ? '▸' : '▾'}</button><span class="n"><b>${esc(g)}</b></span> <small class="hint">${mem.length} bod${mem.length === 1 ? 'y' : 'ies'}</small></div></td>
-    <td class="rm"><div class="rmw"><select data-grole="${esc(g)}" title="Role for every body in the group" aria-label="Role for group ${esc(g)}">${one == null ? '<option value="" selected disabled>(mixed)</option>' : ''}${ROLES.map(r => `<option value="${r.id}" ${one === r.id ? 'selected' : ''} title="${r.title}">${r.label}</option>`).join('')}</select></div></td><td></td><td>${fmt(mass)}</td></tr>`;
+  return `<tr class="grp${sel ? ' sel' : ''}" data-grp="${esc(g)}" draggable="true"><td><input type="checkbox" data-gon="${esc(g)}" ${on === mem.length ? 'checked' : ''} ${on > 0 && on < mem.length ? 'data-mixed="1"' : ''} aria-label="Show group ${esc(g)}"></td>
+    <td title="Group ${esc(g)}: click to select the whole group"><div class="nmc"><button class="gt" data-gtog="${esc(g)}" aria-expanded="${!col}" aria-label="${col ? 'Expand' : 'Collapse'} group ${esc(g)}">${col ? '▸' : '▾'}</button><span class="n" title="Double-click to rename the group"><b>${esc(g)}</b></span> <small class="hint">${mem.length} bod${mem.length === 1 ? 'y' : 'ies'}</small></div></td>
+    <td class="rm"><div class="rmw"><select data-grole="${esc(g)}" title="Role for every body in the group" aria-label="Role for group ${esc(g)}">${one == null ? '<option value="" selected disabled>(mixed)</option>' : ''}${ROLES.map(r => `<option value="${r.id}" ${one === r.id ? 'selected' : ''} title="${r.title}">${r.label}</option>`).join('')}</select></div></td><td></td><td>${fmt(mass)}${kmTag(st.groupKnown[g]?.known)}</td></tr>`;
 }
 function renderBodies() {
-  st.order = sortOrder(st.bodies, st.ui.sort, { bmass, roleOf, label: r => ROLES.find(x => x.id === r)?.label ?? '' });
+  // 0.2.0-alpha.10: the manual order (drag) is the base; a column sort orders by its key with ties in manual order.
+  // st.order is the order the list shows (group members together), used by Shift-click ranges and drag.
+  st.order = blockOrder(sortOrder(st.bodies, st.ui.sort, { bmass, roleOf, label: r => ROLES.find(x => x.id === r)?.label ?? '' }, manualOrder(st.bodies, st.man)), st.bodies);
   st.ui.collapsed ??= {};
   const seen = new Set(), out = [];
   for (const i of st.order) {
@@ -219,10 +229,12 @@ function renderBodies() {
     if (!g) { out.push(rowHtml(i, false)); continue; }
     if (seen.has(g)) continue; seen.add(g);
     const mem = st.order.filter(j => st.bodies[j].group === g);
-    out.push(groupRowHtml(g, mem)); if (!st.ui.collapsed[g]) for (const j of mem) out.push(rowHtml(j, true));
+    out.push(groupRowHtml(g, mem)); if (!st.ui.collapsed[g]) mem.forEach((j, n) => out.push(rowHtml(j, true, n === mem.length - 1)));
   }
   $('#bodies tbody').innerHTML = out.join('');
   document.querySelectorAll('#bodies input[data-mixed]').forEach(el => { el.indeterminate = true; });
+  const gs = [...seen]; $('#grpto').innerHTML = `<option value="">Add to group…</option>${gs.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}`; $('#grpto').disabled = !gs.length; // 0.2.0-alpha.10
+  renderKnownBar();
   view.setRoles(viewRoles()); renderNX(); ui?.bodies(); rotor?.render();
 }
 // visibility only: group checkboxes follow their members
@@ -234,6 +246,7 @@ function groupRole(g, role) {
   const mem = groupMembers(g); if (!mem.length || !ROLES.some(r => r.id === role)) return renderBodies();
   if (SINGLE.has(role) && mem.length > 1) { status(`${ROLES.find(r => r.id === role).label} is one body only — the group has ${mem.length}`); return renderBodies(); }
   for (const i of mem) setRole(st.bodies, i, role);
+  if (Object.keys(st.groupKnown).length) applyKnown();
   status(`Group ${g}: ${mem.length} bod${mem.length === 1 ? 'y' : 'ies'} set to ${ROLES.find(r => r.id === role).label}`);
   st.check = null; view.setOutside(null); renderBodies(); renderBalanceInputs(); update();
 }
@@ -242,14 +255,243 @@ function makeGroup() {
   let name = $('#grpname').value.trim();
   if (!name) { let n = 1; while (st.bodies.some(b => b.group === `Group ${n}`)) n++; name = `Group ${n}`; }
   if (!validGroup(name)) return status('Group names: letters, digits, space and _ . - # ( ), up to 40 characters');
-  for (const i of sel) st.bodies[i].group = name;
+  edit(`group ${name}`, () => { for (const i of sel) st.bodies[i].group = name; applyKnown(); });
   $('#grpname').value = ''; renderBodies(); status(`Group ${name}: ${groupMembers(name).length} bodies`);
 }
+// 0.2.0-alpha.10: Ungroup dissolves every group the selection touches; Remove from group takes out only the selected bodies
 function ungroup() {
-  const sel = st.sels.filter(i => st.bodies[i]?.group); if (!sel.length) return status('Select grouped bodies (or click a group row) to ungroup');
-  for (const i of sel) delete st.bodies[i].group; renderBodies(); status(`${sel.length} bod${sel.length === 1 ? 'y' : 'ies'} ungrouped`);
+  const gs = [...new Set(st.sels.map(i => st.bodies[i]?.group).filter(Boolean))]; if (!gs.length) return status('Select grouped bodies (or click a group row) to ungroup');
+  let n = 0; edit(`ungroup ${gs.join(', ')}`, () => { for (const b of st.bodies) if (gs.includes(b.group)) { delete b.group; n++; } applyKnown(); });
+  renderBodies(); status(`${gs.length === 1 ? 'Group ' + gs[0] : gs.length + ' groups'} ungrouped (${n} bod${n === 1 ? 'y' : 'ies'})`);
 }
-function selectMany(list) { st.sels = list.slice(); st.sel = list.at(-1) ?? -1; view.select(st.sels); document.querySelectorAll('#bodies tr[data-row]').forEach(r => r.classList.toggle('sel', st.sels.includes(+r.dataset.row))); document.querySelectorAll('#bodies tr[data-grp]').forEach(r => { const m = groupMembers(r.dataset.grp); r.classList.toggle('sel', m.length > 0 && m.every(i => st.sels.includes(i))); }); touchCG(); ui?.selected(); }
+function leaveGroup() {
+  const sel = st.sels.filter(i => st.bodies[i]?.group); if (!sel.length) return status('Select the grouped bodies to take out of their group');
+  const gs = [...new Set(sel.map(i => st.bodies[i].group))];
+  edit(`remove ${sel.length} from ${gs.join(', ')}`, () => { for (const i of sel) delete st.bodies[i].group; applyKnown(); });
+  renderBodies(); status(`${sel.length} bod${sel.length === 1 ? 'y' : 'ies'} taken out of ${gs.join(', ')}; the rest of the group stays`);
+}
+function addToGroup(g) {
+  const sel = st.sels.filter(i => st.bodies[i] && !st.bodies[i].generated && st.bodies[i].group !== g);
+  if (!groupMembers(g).length) return status(`There is no group ${g}`);
+  if (!sel.length) return status(`Select the bodies to add to ${g} first`);
+  edit(`add ${sel.length} to ${g}`, () => { for (const i of sel) st.bodies[i].group = g; applyKnown(); });
+  renderBodies(); status(`${sel.length} bod${sel.length === 1 ? 'y' : 'ies'} added to ${g} (${groupMembers(g).length} bodies)`);
+}
+function selectMany(list) { st.sels = list.slice(); st.sel = list.at(-1) ?? -1; queueMicrotask(renderKnownBar); view.select(st.sels); document.querySelectorAll('#bodies tr[data-row]').forEach(r => r.classList.toggle('sel', st.sels.includes(+r.dataset.row))); document.querySelectorAll('#bodies tr[data-grp]').forEach(r => { const m = groupMembers(r.dataset.grp); r.classList.toggle('sel', m.length > 0 && m.every(i => st.sels.includes(i))); }); touchCG(); ui?.selected(); }
+// ---------- 0.2.0-alpha.10: list and set-up edits with Undo / Redo ----------
+// edit(label, fn): run one list / set-up edit and record it (src/parts.js snapshots: membership, manual order, names,
+// groups, densities from a known mass, group known masses, CG reference). The optimiser's own Undo is separate.
+function edit(label, fn) { const a = snapshot(st), r = fn(), b = snapshot(st); if (snapDiffers(a, b)) hist.push({ label, a, b }); renderHist(); return r; }
+function renderHist() {
+  const h = hist.state(), u = $('#hundo'), r = $('#hredo'); if (!u) return;
+  u.disabled = !h.undo; r.disabled = !h.redo;
+  u.title = h.undo ? `Undo: ${h.undo} (Ctrl/⌘+Z)` : 'Undo a parts-list or set-up edit (nothing to undo)';
+  r.title = h.redo ? `Redo: ${h.redo} (Ctrl/⌘+Shift+Z)` : 'Redo (nothing to redo)';
+}
+function undoRedo(dir) {
+  const e = dir < 0 ? hist.undo() : hist.redo(); if (!e) return status(dir < 0 ? 'Nothing to undo' : 'Nothing to redo');
+  rebind(() => applySnapshot(st, dir < 0 ? e.b : e.a, dir < 0 ? e.a : e.b));
+  renderHist(); status(`${dir < 0 ? 'Undone' : 'Redone'}: ${e.label}`);
+}
+// Index references (selection, orbiting load, drive-pin body, principal-axis source, CG bodies) are held as body objects
+// while `mut` changes the body list, then turned back into indices; a removed body drops out of them. The 3-D view is
+// rebuilt only when the body list itself changed.
+function rebind(mut) {
+  const B0 = st.bodies.slice(), ob = i => B0[i] ?? null, L = st.bal.load;
+  const sels = st.sels.map(ob), sel = ob(st.sel), load = L.kind === 'body' ? ob(L.body) : null, pin = st.pinBody != null ? ob(st.pinBody) : null;
+  const axB = st.axis.src?.[0] === 'P' ? ob(+st.axis.src.slice(1)) : null;
+  mut();
+  const ix = o => o ? st.bodies.indexOf(o) : -1, changed = B0.length !== st.bodies.length || B0.some((b, i) => b !== st.bodies[i]);
+  st.sels = sels.map(ix).filter(i => i >= 0); st.sel = ix(sel); if (st.sel < 0) st.sel = st.sels.at(-1) ?? -1;
+  if (load) { const j = ix(load); st.bal.load = j >= 0 ? { ...L, body: j } : { kind: 'none', body: -1, mass: null }; }
+  if (pin) { const j = ix(pin); st.pinBody = j >= 0 ? j : null; }
+  if (axB) { const j = ix(axB); st.axis = { ...st.axis, src: j >= 0 ? 'P' + j : 'C' }; }
+  if (changed) {
+    st.removed = st.removed.filter(b => !st.bodies.includes(b)).concat(B0.filter(b => !st.bodies.includes(b) && !b.generated && !st.removed.includes(b)));
+    st.check = null; view.setOutside(null); view.setBodies(st.bodies); st.bodies.forEach((b, i) => view.showBody(i, b.on !== false));
+    renderAxis();
+  }
+  view.setRoles(viewRoles()); view.select(st.sels); view.setCgRef(st.cgRef?.p ?? null);
+  renderBodies(); renderBalanceInputs(); renderCG(); touchCG(); renderKnownBar(); update();
+}
+// Remove parts: out of the list and the 3-D view (not hidden, not Ignore). Undo puts them back.
+function removeParts() {
+  const gone = st.sels.map(i => st.bodies[i]).filter(b => b && !b.generated);
+  if (!gone.length) return status(st.sels.some(i => st.bodies[i]?.generated) ? 'The generated counterweight is removed with Remove in step 4 (Generate)' : 'Select the parts to remove first');
+  const label = gone.length === 1 ? `remove ${gone[0].name}` : `remove ${gone.length} parts`;
+  edit(label, () => rebind(() => { st.bodies = st.bodies.filter(b => !gone.includes(b)); applyKnown(); }));
+  status(`${gone.length === 1 ? gone[0].name + ' removed' : gone.length + ' parts removed'} from the list and the view (Undo puts ${gone.length === 1 ? 'it' : 'them'} back)`);
+}
+// ---------- rename ----------
+function renameBody(i, name) {
+  const b = st.bodies[i]; if (!b || b.generated) return false; name = String(name ?? '').trim();
+  if (name === b.name) return true;
+  if (!validName(name)) { status('Names: 1–80 characters, no control characters'); return false; }
+  if (st.bodies.some((x, k) => k !== i && x.name === name)) { status(`Another body is already called ${name}`); return false; }
+  const old = b.name; edit(`rename ${old} → ${name}`, () => { b.name = name; }); renderBodies(); renderAxis(); update(); status(`Renamed ${old} to ${name}`); return true;
+}
+function renameGroup(g, name) {
+  name = String(name ?? '').trim(); if (name === g) return true;
+  if (!validGroup(name)) { status('Group names: letters, digits, space and _ . - # ( ), up to 40 characters'); return false; }
+  if (groupMembers(name).length) { status(`There is already a group ${name} (use Add to group to merge)`); return false; }
+  edit(`rename group ${g} → ${name}`, () => {
+    for (const b of st.bodies) if (b.group === g) b.group = name;
+    if (st.groupKnown[g]) { st.groupKnown = { ...st.groupKnown, [name]: st.groupKnown[g] }; delete st.groupKnown[g]; }
+  });
+  if (st.ui.collapsed?.[g]) { st.ui.collapsed[name] = true; delete st.ui.collapsed[g]; }
+  renderBodies(); status(`Group ${g} renamed to ${name}`); return true;
+}
+// inline editor in place of the name (Enter or leaving the box saves, Esc cancels)
+function startRename(target) {
+  const tr = target.row != null ? document.querySelector(`#bodies tr[data-row="${target.row}"]`) : document.querySelector(`#bodies tr[data-grp="${CSS.escape(target.grp)}"]`);
+  const span = tr?.querySelector('.n'); if (!span || (target.row != null && st.bodies[target.row]?.generated)) return;
+  const cur = target.row != null ? st.bodies[target.row].name : target.grp, inp = document.createElement('input');
+  inp.className = 'rn'; inp.value = cur; inp.maxLength = target.row != null ? 80 : 40; inp.setAttribute('aria-label', target.row != null ? `New name for ${cur}` : `New name for group ${cur}`);
+  span.replaceWith(inp); inp.focus(); inp.select();
+  let done = false; const finish = ok => { if (done) return; done = true; const v = inp.value; if (!ok || !(target.row != null ? renameBody(target.row, v) : renameGroup(target.grp, v))) renderBodies(); };
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); } });
+  inp.addEventListener('blur', () => finish(true)); inp.addEventListener('click', e => e.stopPropagation()); inp.addEventListener('dblclick', e => e.stopPropagation());
+}
+function renameSelected() {
+  const g = wholeGroup(); if (g) return startRename({ grp: g });
+  const sel = st.sels.filter(i => st.bodies[i]); if (sel.length !== 1) return status('Select one body or one whole group to rename (or double-click its name)');
+  startRename({ row: sel[0] });
+}
+// the group whose members are exactly the selection (null otherwise)
+function wholeGroup() {
+  const s = st.sels.filter(i => st.bodies[i]); if (!s.length) return null; const g = st.bodies[s[0]].group;
+  return g && s.every(i => st.bodies[i].group === g) && groupMembers(g).length === s.length ? g : null;
+}
+// ---------- drag to reorder ----------
+// Dropping on a member row puts the dragged bodies in that group; on an ungrouped row takes them out of their group;
+// on the middle of a group row adds them to it. A dragged group moves as a block. A column sort switches to manual.
+function moveRows(items, tgt, where) {
+  items = items.filter(i => st.bodies[i] && !st.bodies[i].generated); if (!items.length) return false;
+  const block = tgt.block || null; // a dragged group name
+  return edit(block ? `move group ${block}` : items.length === 1 ? `move ${st.bodies[items[0]].name}` : `move ${items.length} parts`, () => {
+    st.ui.sort = null; let order = st.order.length === st.bodies.length ? st.order.slice() : manualOrder(st.bodies, st.man);
+    let target, join; // join: group name, '' = leave the group, undefined = keep
+    if (tgt.grp != null) {
+      const mem = order.filter(j => st.bodies[j].group === tgt.grp); if (!mem.length) return false;
+      if (where === 'into' || (where === 'after' && !st.ui.collapsed?.[tgt.grp])) { target = where === 'into' ? mem.at(-1) : mem[0]; where = where === 'into' ? 'after' : 'before'; join = tgt.grp; }
+      else { target = where === 'after' ? mem.at(-1) : mem[0]; join = ''; }
+    } else {
+      target = tgt.row; const tg = st.bodies[target]?.group; join = tg || '';
+      if (block && tg && tg !== block) { const mem = order.filter(j => st.bodies[j].group === tg); target = where === 'after' ? mem.at(-1) : mem[0]; }
+    }
+    if (block) join = undefined;
+    order = moveItems(order, items, target, where === 'after' ? 'after' : 'before');
+    if (join !== undefined) for (const i of items) { if (join) st.bodies[i].group = join; else delete st.bodies[i].group; }
+    st.man = order.map(i => st.bodies[i]); applyKnown(); renderBodies(); update();
+    return true;
+  });
+}
+let rowDrag = null;
+function dropZone(tr, y) {
+  const r = tr.getBoundingClientRect(), f = (y - r.top) / (r.height || 1);
+  if (tr.dataset.grp != null && !rowDrag?.block && f > 0.25 && f < 0.75) return 'into';
+  return f < 0.5 ? 'before' : 'after';
+}
+function clearDropMarks() { document.querySelectorAll('#bodies tr.drop-before, #bodies tr.drop-after, #bodies tr.drop-into').forEach(r => r.classList.remove('drop-before', 'drop-after', 'drop-into')); }
+// ---------- known mass (a part or a whole group; kg or lb) ----------
+// A part's density = its known mass / its volume. A group's known mass is the whole group: members with their own known
+// mass keep it, and the rest of the mass is spread over the other material members (not Boundary / clearance regions)
+// as one average density = remaining mass / their net volume.
+function setKnownRho(b, rho) { b.rho = +rho.toPrecision(10); b.src = 'known mass'; b.mat = materialId(b.rho); }
+function applyKnown() {
+  const notes = [];
+  for (const b of st.bodies) if (b.known && !b.generated) { const r = knownDensity(massToG(b.known.value, b.known.unit), [b]); if (r.error) notes.push(`${b.name}: ${r.error}`); else setKnownRho(b, r.rho); }
+  for (const g of Object.keys(st.groupKnown)) {
+    const all = st.bodies.filter(b => b.group === g && !b.generated);
+    if (!all.length) { const gk = { ...st.groupKnown }; delete gk[g]; st.groupKnown = gk; continue; }
+    const mat = all.filter(b => !REGION.has(roleOf(b))), own = mat.filter(b => b.known), rest = mat.filter(b => !b.known);
+    const M = massToG(st.groupKnown[g].known.value, st.groupKnown[g].known.unit) - own.reduce((a, b) => a + bmass(b), 0);
+    const r = knownDensity(M, rest); if (r.error) notes.push(`group ${g}: ${r.error}`); else for (const b of rest) setKnownRho(b, r.rho);
+  }
+  return notes;
+}
+function knownTarget() {
+  const g = wholeGroup(); if (g) return { grp: g, label: `group ${g} (${groupMembers(g).length} bodies)`, known: st.groupKnown[g]?.known ?? null };
+  const s = st.sels.filter(i => st.bodies[i]); if (s.length !== 1 || st.bodies[s[0]].generated) return null;
+  const b = st.bodies[s[0]]; return { row: s[0], label: b.name, known: b.known ?? null };
+}
+function renderKnownBar() {
+  const el = $('#kmfor'); if (!el) return; const t = knownTarget();
+  for (const id of ['#kmval', '#kmunit', '#kmset']) $(id).disabled = !t; $('#kmclear').disabled = !t?.known;
+  el.innerHTML = t ? `Known mass of <b>${esc(t.label)}</b>` : 'Known mass <span class="hint">— select a part or a whole group</span>';
+  if (t && document.activeElement !== $('#kmval')) { $('#kmval').value = t.known ? t.known.value : ''; if (t.known) $('#kmunit').value = t.known.unit; }
+}
+function setKnown(clear = false) {
+  const t = knownTarget(); if (!t) return status('Select one part or one whole group to set its known mass');
+  const k = clear ? null : cleanKnown({ value: +$('#kmval').value, unit: $('#kmunit').value });
+  if (!clear && !k) return status('Known mass: enter a positive number (kg or lb)');
+  let notes = [];
+  if (t.grp) {
+    if (!clear) { const mat = groupMembers(t.grp).map(i => st.bodies[i]).filter(b => !REGION.has(roleOf(b))); if (!mat.length) return status(`Group ${t.grp} has no material bodies (only regions)`); }
+    edit(clear ? `clear known mass of ${t.grp}` : `known mass ${knownText(k)} for ${t.grp}`, () => {
+      const gk = { ...st.groupKnown }; if (clear) delete gk[t.grp]; else gk[t.grp] = { known: k }; st.groupKnown = gk;
+      if (clear) for (const i of groupMembers(t.grp)) { const b = st.bodies[i]; if (b.src === 'known mass' && !b.known) b.src = 'user'; }
+      notes = applyKnown();
+    });
+  } else {
+    const b = st.bodies[t.row];
+    if (!clear && (b.sign < 0 || REGION.has(roleOf(b)))) return status(`${b.name} is ${b.sign < 0 ? 'a removal body' : 'a region'} — a known mass applies to material parts`);
+    edit(clear ? `clear known mass of ${b.name}` : `known mass ${knownText(k)} for ${b.name}`, () => {
+      if (clear) { delete b.known; if (b.src === 'known mass') b.src = 'user'; } else b.known = k; notes = applyKnown();
+    });
+  }
+  renderBodies(); renderBalanceInputs(); touchCG(); renderKnownBar(); update();
+  if (notes.length) card('warn', `Known mass: ${esc(notes.join('; '))}.`);
+  const tb = t.grp ? groupMembers(t.grp).map(i => st.bodies[i]).filter(b => !REGION.has(roleOf(b))) : [st.bodies[t.row]], rb = (t.grp && tb.find(b => !b.known)) || tb[0];
+  status(clear ? `Known mass cleared for ${t.label} (densities stay as they are until you change them)` : `Known mass ${knownText(k)} for ${t.label}: ${t.grp ? 'average density' : 'density'} ${fmt(rb.rho, 5)} kg/m³ · mass now ${fmt(tb.reduce((a, b) => a + bmass(b), 0))} g`);
+}
+// a typed density or material on a body whose density came from a known mass replaces that known mass
+function dropKnownFor(b) {
+  let n = '';
+  if (b.known) { delete b.known; n = `known mass of ${b.name} cleared`; }
+  if (b.group && st.groupKnown[b.group]) { const gk = { ...st.groupKnown }; delete gk[b.group]; st.groupKnown = gk; n = `known mass of group ${b.group} cleared`; }
+  if (n) { status(n + ' (you typed a density)'); renderKnownBar(); }
+}
+// ---------- CG reference point ----------
+function setCgRef(ref, msg) {
+  edit(ref ? 'CG reference point' : 'CG reference: WCS origin', () => { st.cgRef = ref ? { p: ref.p.map(v => +(+v).toPrecision(12)), kind: ref.kind, label: ref.label } : null; });
+  view.setCgRef(st.cgRef?.p ?? null); renderCG(); if (msg) status(msg);
+}
+// ---------- point snapping and hover highlight while picking ----------
+const POINT_PICKS = new Set(['pt', 'pts', 'cgref']), FACE_PICKS = new Set(['band', 'cyl', 'loop', 'nrm', 'pin']);
+const edgeCache = new WeakMap();
+// B-rep edges are built on the first hover (about 1.4 s per million triangles). A body above 250k triangles is built after the
+// pointer event returns (the surface point works meanwhile) so the page does not freeze under the pointer.
+const edgeWait = new WeakSet();
+const edgesOf = b => {
+  let E = edgeCache.get(b); if (E) return E;
+  if (b.idx.length / 3 > 250000 && !edgeWait.has(b)) { edgeWait.add(b); status(`Building edge snap data for ${b.name}…`); setTimeout(() => { edgeCache.set(b, brepEdges(b)); edgeWait.delete(b); status(`Edge snap data ready for ${b.name}`); if (lastHover) hover(lastHover); }, 30); return null; }
+  if (edgeWait.has(b)) return null;
+  E = brepEdges(b); edgeCache.set(b, E); return E;
+};
+const SNAP_PX = 12;
+function snapHit(hit) {
+  const b = hit && st.bodies[hit.body]; if (!b) return null;
+  const off = hit.off || [0, 0, 0], p = hit.point.map((v, k) => v - off[k]), s = snapAt(edgesOf(b), p, SNAP_PX * (hit.px || 0), st.ui.snap);
+  return s ? { ...s, body: hit.body, off } : null;
+}
+const snapText = s => `${SNAP_LABEL[s.kind]}${s.r ? ` · r ${fmt(s.r, 4)} mm` : s.kind !== 'surface' && s.len ? ` · edge ${fmt(s.len, 4)} mm` : ''} · ${st.bodies[s.body]?.name ?? ''}`;
+let lastHover = null;
+function hover(hit) {
+  lastHover = hit; const pk = st.pick; if (!pk) return;
+  if (POINT_PICKS.has(pk.mode)) {
+    const s = snapHit(hit); const o = s?.off || [0, 0, 0];
+    view.setSnapMark(s ? { p: s.p.map((v, k) => v + o[k]), kind: s.kind, line: s.line ? Float64Array.from(s.line, (v, n) => v + o[n % 3]) : null, text: snapText(s) } : null);
+    return;
+  }
+  if (FACE_PICKS.has(pk.mode)) {
+    const b = hit && st.bodies[hit.body]; if (!b || !b.faces?.length) return view.setFaceHighlight(-1);
+    const f = faceOf(b.faces, hit.tri); if (!f) return view.setFaceHighlight(-1);
+    const tris = []; for (let t = f[0]; t <= f[1]; t++) tris.push(t); view.setFaceHighlight(hit.body, tris);
+  }
+}
+view.onHover(hover);
+
 function renderAxis() {
   $('#axis').innerHTML = ['X', 'Y', 'Z'].map(a => `<option>${a}</option>`).join('') + st.bodies.map((b, i) => `<option value="P${i}">${esc(b.name)} principal axis</option>`).join('') + '<option value="C">custom (point + direction)</option>';
   $('#axis').value = [...$('#axis').options].some(o => o.value === st.axis.src) ? st.axis.src : 'C';
@@ -267,22 +509,32 @@ function select(i, from, ev) {
   view.select(st.sels);
   document.querySelectorAll('#bodies tr[data-row]').forEach(r => r.classList.toggle('sel', st.sels.includes(+r.dataset.row)));
   if (i >= 0 && from === 'view') { document.querySelector(`#bodies tr[data-row="${i}"]`)?.scrollIntoView({ block: 'nearest' }); status(`Selected ${st.bodies[i].name}`); }
-  touchCG(); ui?.selected();
+  touchCG(); ui?.selected(); renderKnownBar();
 }
-const PICK = { band: 'click a planar face square to the axis for the band start', cyl: 'click a cylindrical face', loop: 'click a face next to a circular edge (hole, boss, end face)', pts: 'click the first point', pt: 'click a spot on the model for the axis point', nrm: 'click a planar face for the axis direction', pin: 'click the drive pin\'s cylindrical face' };
-function pickUI() { document.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('on', b.dataset.pick === st.pick?.mode)); view.cursor(st.pick ? 'crosshair' : ''); }
-function startPick(mode) { st.pick = st.pick?.mode === mode ? null : { mode, pts: [] }; view.setPicks([]); pickUI(); axmsg(st.pick ? `Pick: ${PICK[mode]} (Esc cancels)` : ''); }
+const PICK = { band: 'click a planar face square to the axis for the band start', cyl: 'click a cylindrical face', loop: 'click a face next to a circular edge (hole, boss, end face)', pts: 'click the first point', pt: 'click a spot on the model for the axis point', nrm: 'click a planar face for the axis direction', pin: 'click the drive pin\'s cylindrical face', cgref: 'click an edge end, arc or edge for the CG reference point' };
+function pickUI() {
+  document.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('on', b.dataset.pick === st.pick?.mode)); view.cursor(st.pick ? 'crosshair' : '');
+  // 0.2.0-alpha.10: the snap filter shows while a point is being picked; hover marks clear when picking stops
+  const pt = POINT_PICKS.has(st.pick?.mode); $('#snapbar').hidden = !pt; if (pt) $('#snapfor').textContent = st.pick.mode === 'cgref' ? 'CG reference' : 'axis point';
+  view.setSnapMark(null); view.setFaceHighlight(-1); if (st.pick && lastHover) hover(lastHover);
+}
+function startPick(mode) { st.pick = st.pick?.mode === mode ? null : { mode, pts: [] }; view.setPicks([]); pickUI(); (mode === 'cgref' ? cgrefmsg : axmsg)(st.pick ? `Pick: ${PICK[mode]} (Esc cancels)` : ''); }
 function onPick(hit) {
-  const pk = st.pick; if (!hit) return axmsg(`Pick: nothing under the pointer — ${PICK[pk.mode]}`, true);
+  const pk = st.pick, msgf = pk.mode === 'cgref' ? cgrefmsg : axmsg; if (!hit) return msgf(`Pick: nothing under the pointer — ${PICK[pk.mode]}`, true);
   const b = st.bodies[hit.body];
+  // 0.2.0-alpha.10: point picks take the snapped point (end point, arc centre, mid point, or the surface point)
+  let sp = null;
+  if (POINT_PICKS.has(pk.mode)) { sp = snapHit(hit); if (!sp) return msgf('Pick: nothing to snap to here — move nearer an edge, or tick Surface point in the snap filter', true); }
+  const spTxt = sp && `${SNAP_LABEL[sp.kind].toLowerCase()}${sp.r ? ` (r ${fmt(sp.r, 4)} mm)` : ''} of ${b.name}`;
+  if (pk.mode === 'cgref') { st.pick = null; pickUI(); cgrefmsg(''); return setCgRef({ p: sp.p, kind: sp.kind, label: spTxt }, `CG reference: ${spTxt}`); }
   if (pk.mode === 'pts') {
-    pk.pts.push(hit.point); view.setPicks(pk.pts);
+    pk.pts.push(sp.p); view.setPicks(pk.pts);
     if (pk.pts.length < 2) return axmsg('Pick: click the second point');
     const a = makeAxis(pk.pts[0], pk.pts[1].map((v, k) => v - pk.pts[0][k]));
     if (a.error) { pk.pts = []; view.setPicks([]); return axmsg(a.error + ' — click the first point again', true); }
     a.d = canon(a.d); return setAxis(a, 'C', 'axis through 2 picked points');
   }
-  if (pk.mode === 'pt') return setAxis({ p: hit.point, d: st.axis.d }, 'C', `axis point picked on ${b.name}; direction kept`);
+  if (pk.mode === 'pt') return setAxis({ p: sp.p, d: st.axis.d }, 'C', `axis point: ${spTxt}; direction kept`);
   if (pk.mode === 'band') {
     const ft = faceTris(b, hit.tri), r = fitPlane(b.pos, b.idx, ft.tris); st.pick = null; pickUI();
     if (r.error) return bandmsg(r.error, true);
@@ -305,7 +557,58 @@ function onPick(hit) {
   setAxis({ p, d: r.d }, 'C', `${pk.mode === 'cyl' ? 'cylinder' : 'circular edge'} of ${b.name}: r = ${fmt(r.r, 4)} mm, fit RMS ${fmt(100 * r.rms, 2)} % of r`);
 }
 view.onClick((hit, e) => st.pick ? onPick(hit) : select(hit ? hit.body : -1, 'view', e));
-document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (ui?.escape()) return; if (st.pick) { st.pick = null; view.setPicks([]); pickUI(); axmsg('Pick cancelled'); } else select(-1); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (ui?.escape()) return; if (st.pick) { const m = st.pick.mode; st.pick = null; view.setPicks([]); pickUI(); (m === 'cgref' ? cgrefmsg : axmsg)('Pick cancelled'); } else select(-1); });
+// 0.2.0-alpha.10: list / set-up shortcuts (not while typing in a box): Ctrl/⌘+Z undo, Ctrl/⌘+Shift+Z or Ctrl+Y redo,
+// Ctrl/⌘+S save, Delete removes the selected parts, F2 renames, Alt+↑ / Alt+↓ move the selected rows
+document.addEventListener('keydown', e => {
+  const typing = e.target.closest?.('input, select, textarea, [contenteditable]'), mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (mod && k === 's') { e.preventDefault(); return saveSession(); }
+  if (typing) return;
+  if (mod && k === 'z') { e.preventDefault(); return undoRedo(e.shiftKey ? 1 : -1); }
+  if (mod && k === 'y') { e.preventDefault(); return undoRedo(1); }
+  if (!st.bodies.length || mod) return;
+  if (e.key === 'Delete' && st.sels.length) { e.preventDefault(); return removeParts(); }
+  if (e.key === 'F2') { e.preventDefault(); return renameSelected(); }
+  if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && st.sels.length) {
+    e.preventDefault(); const sel = new Set(st.sels), o = st.order, pos = o.map((i, n) => sel.has(i) ? n : -1).filter(n => n >= 0);
+    const t = e.key === 'ArrowUp' ? o.slice(0, pos[0]).reverse().find(i => !sel.has(i)) : o.slice(pos.at(-1) + 1).find(i => !sel.has(i));
+    if (t != null) moveRows(st.sels.slice(), { row: t }, e.key === 'ArrowUp' ? 'before' : 'after');
+  }
+});
+// ---------- 0.2.0-alpha.10: parts list drag to reorder, double-click to rename ----------
+{
+  const tb = $('#bodies tbody');
+  // rows are draggable; while a box or menu in a row is used the row is not (text selection in a number box keeps working)
+  tb.addEventListener('pointerdown', e => { const tr = e.target.closest('tr[draggable]'); if (tr && e.target.closest('input, select, textarea')) { tr.draggable = false; const back = () => { tr.draggable = true; }; e.target.addEventListener('blur', back, { once: true }); setTimeout(() => { if (document.activeElement !== e.target) back(); }, 400); } });
+  tb.addEventListener('dragstart', e => {
+    const tr = e.target.closest?.('tr[data-row], tr[data-grp]'); if (!tr) return;
+    if (tr.dataset.grp != null) rowDrag = { items: groupMembers(tr.dataset.grp), block: tr.dataset.grp };
+    else { const i = +tr.dataset.row; rowDrag = { items: st.sels.includes(i) ? st.order.filter(j => st.sels.includes(j)) : [i], block: null }; }
+    rowDrag.items = rowDrag.items.filter(i => !st.bodies[i]?.generated); if (!rowDrag.items.length) { rowDrag = null; e.preventDefault(); return; }
+    e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'rab-rows'); tr.classList.add('dragging');
+  });
+  tb.addEventListener('dragover', e => {
+    if (!rowDrag) return; const tr = e.target.closest('tr[data-row], tr[data-grp]'); e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; clearDropMarks();
+    if (tr && !(tr.dataset.row != null && rowDrag.items.includes(+tr.dataset.row))) tr.classList.add('drop-' + dropZone(tr, e.clientY));
+  });
+  tb.addEventListener('drop', e => {
+    if (!rowDrag) return; e.preventDefault(); e.stopPropagation(); const tr = e.target.closest('tr[data-row], tr[data-grp]'), d = rowDrag; rowDrag = null; clearDropMarks();
+    if (!tr) return; const where = dropZone(tr, e.clientY), tgt = tr.dataset.grp != null ? { grp: tr.dataset.grp, block: d.block } : { row: +tr.dataset.row, block: d.block };
+    if (tr.dataset.grp === d.block) return;
+    if (moveRows(d.items, tgt, where)) status(`Moved ${d.block ? 'group ' + d.block : d.items.length === 1 ? st.bodies[d.items[0]]?.name : d.items.length + ' parts'}${where === 'into' ? ' into ' + tr.dataset.grp : ''} (manual order)`);
+  });
+  tb.addEventListener('dragend', () => { rowDrag = null; clearDropMarks(); tb.querySelectorAll('tr.dragging').forEach(r => r.classList.remove('dragging')); });
+  tb.addEventListener('dblclick', e => {
+    const n = e.target.closest('.n'); if (!n) return; const tr = n.closest('tr'); e.preventDefault();
+    if (tr.dataset.grp != null) startRename({ grp: tr.dataset.grp }); else if (tr.dataset.row != null) startRename({ row: +tr.dataset.row });
+  });
+}
+// header: Save, Undo, Redo (0.2.0-alpha.10)
+function saveSession() { if (!st.bodies.length && !st.tools.length) return status('Nothing to save yet — import a STEP file first'); exportAs('json'); status('Session saved (balance-session.json: parts, order, names, groups, known masses, CG reference, balance set-up). Drop it back in to continue.'); }
+$('#save').addEventListener('click', saveSession);
+$('#hundo').addEventListener('click', () => undoRedo(-1));
+$('#hredo').addEventListener('click', () => undoRedo(1));
+$('#snapbar').addEventListener('change', e => { const k = e.target.dataset.snap; if (k) { st.ui.snap = { ...st.ui.snap, [k]: e.target.checked }; if (lastHover) hover(lastHover); } });
 const LABEL = { h: 'h', x: 'x', y: 'y', z: 'z', rx: 'rx°', ry: 'ry°', rz: 'rz°', rho: 'ρ', r: 'r', ri: 'ri', ro: 'ro', a0: 'a0°', sweep: 'sw°', sc: 'scale' };
 function renderTools() {
   $('#tools').innerHTML = st.tools.map((t, i) => `<div class="tool" data-i="${i}">
@@ -324,7 +627,7 @@ const defBounds = (k, v) => /^(a0|rx|ry|rz)$/.test(k) ? [-180, 180] : k === 'swe
 
 $('#panel').addEventListener('input', e => {
   const el = e.target, card = el.closest('.tool');
-  if (el.dataset.rho) { const b = st.bodies[+el.dataset.rho]; b.rho = +el.value; b.src = 'user'; b.mat = materialId(b.rho); const ms = $(`[data-mat="${el.dataset.rho}"]`); if (ms) ms.outerHTML = matSel(b, +el.dataset.rho); $(`[data-mass="${el.dataset.rho}"]`).textContent = fmt(bmass(b)); $(`[data-src="${el.dataset.rho}"]`).innerHTML = srcText(b); if (roleOf(b) === 'hub') renderBalanceInputs(); renderNX(); return update(); }
+  if (el.dataset.rho) { const b = st.bodies[+el.dataset.rho]; dropKnownFor(b); b.rho = +el.value; b.src = 'user'; b.mat = materialId(b.rho); const ms = $(`[data-mat="${el.dataset.rho}"]`); if (ms) ms.outerHTML = matSel(b, +el.dataset.rho); $(`[data-mass="${el.dataset.rho}"]`).textContent = fmt(bmass(b)); $(`[data-src="${el.dataset.rho}"]`).innerHTML = srcText(b); if (roleOf(b) === 'hub') renderBalanceInputs(); renderNX(); return update(); }
   if (!card) return;
   const t = st.tools[+card.dataset.i], k = el.dataset.k;
   if (k === 'pts') { const p = el.value.split(';').map(s => s.split(',').map(Number)).filter(p => p.length === 2 && p.every(isFinite)); if (p.length >= 3) t.pts = p; }
@@ -340,11 +643,13 @@ $('#panel').addEventListener('change', e => {
   if (el.dataset.on) { const i = +el.dataset.on; st.bodies[i].on = el.checked; view.showBody(i, el.checked); return renderGroupVis(); }
   if (el.dataset.gon != null) { const g = el.dataset.gon; st.bodies.forEach((b, i) => { if (b.group === g) { b.on = el.checked; view.showBody(i, el.checked); } }); return renderBodies(); }
   if (el.dataset.grole != null) return groupRole(el.dataset.grole, el.value);
+  if (el.id === 'grpto') { const g = el.value; el.value = ''; if (g) addToGroup(g); return; } // 0.2.0-alpha.10
+  if (el.id === 'kmunit' || el.id === 'kmval') return;
   if (el.id === 'axis') { const v = el.value; if (PRESET[v]) setAxis({ p: st.axis.p, d: PRESET[v] }, v); else if (v[0] === 'P') setAxis(principal(+v.slice(1)), v); else axmsg('custom axis: type the point and direction, or pick it in the 3-D view'); return; }
   if (/^[od][xyz]$/.test(el.id)) return typedAxis();
   if (el.id === 'defrho') { st.bodies.forEach(b => { if (b.src === 'default') { b.rho = +el.value; b.mat = materialId(b.rho); } }); renderBodies(); return update(); }
-  if (el.dataset.role != null) { const i = +el.dataset.role, cleared = setRole(st.bodies, i, el.value); if (cleared.length) status(`${ROLES.find(r => r.id === el.value).label} moved to ${st.bodies[i].name} (cleared from ${cleared.map(j => st.bodies[j].name).join(', ')})`); st.check = null; view.setOutside(null); renderBodies(); renderBalanceInputs(); return update(); }
-  if (el.dataset.mat != null) { const i = +el.dataset.mat, b = st.bodies[i]; if (el.value === CUSTOM) { b.mat = CUSTOM; b.src = 'user'; status(`${b.name}: custom density — type it in ρ (kg/m³)`); } else applyMaterial(b, el.value); renderBodies(); renderBalanceInputs(); return update(); }
+  if (el.dataset.role != null) { const i = +el.dataset.role, cleared = setRole(st.bodies, i, el.value); if (Object.keys(st.groupKnown).length) applyKnown(); /* a member that became a region changes the group's average density */ if (cleared.length) status(`${ROLES.find(r => r.id === el.value).label} moved to ${st.bodies[i].name} (cleared from ${cleared.map(j => st.bodies[j].name).join(', ')})`); st.check = null; view.setOutside(null); renderBodies(); renderBalanceInputs(); return update(); }
+  if (el.dataset.mat != null) { const i = +el.dataset.mat, b = st.bodies[i]; dropKnownFor(b); if (el.value === CUSTOM) { b.mat = CUSTOM; b.src = 'user'; status(`${b.name}: custom density — type it in ρ (kg/m³)`); } else applyMaterial(b, el.value); renderBodies(); renderBalanceInputs(); return update(); }
   if (el.id === 'added') { st.bal.added = el.value === CUSTOM ? { mode: CUSTOM, rho: validRho(+$('#addedrho').value) ? +$('#addedrho').value : null } : { mode: el.value, rho: null }; renderBalanceInputs(); return update(); }
   if (el.id === 'addedrho') { st.bal.added = { mode: CUSTOM, rho: validRho(+el.value) ? +el.value : null }; return update(); }
   if (el.id === 'pine' || el.id === 'pinang') {
@@ -375,8 +680,17 @@ $('#panel').addEventListener('click', e => {
   if (el.id === 'unhideall') return setAllVisible(true);
   if (el.id === 'grpmake') return makeGroup();
   if (el.id === 'grpundo') return ungroup();
+  // 0.2.0-alpha.10
+  if (el.id === 'grpout') return leaveGroup();
+  if (el.id === 'rename') return renameSelected();
+  if (el.id === 'rmpart') return removeParts();
+  if (el.id === 'kmset') return setKnown(false);
+  if (el.id === 'kmclear') return setKnown(true);
+  if (el.id === 'cgrefclear') { if (st.pick?.mode === 'cgref') { st.pick = null; pickUI(); } cgrefmsg(''); return setCgRef(null, 'CG reference back to the WCS origin (0, 0, 0)'); }
+  if (el.closest('input.rn')) return;
   if (row && !el.closest('input') && !el.closest('.ib')) {
     const i = +row.dataset.row, mod = e.ctrlKey || e.metaKey || e.shiftKey;
+    if (e.detail > 1) return; // 0.2.0-alpha.10: the second click of a double-click (rename) keeps the selection
     if (!mod && i === st.sel && st.sels.length === 1) select(-1, 'list', e); else select(i, 'list', e);
   }
   if (el.dataset.pick) startPick(el.dataset.pick);
@@ -445,7 +759,14 @@ function calcCG() {
   st.cg = r.error ? r : { ...r, key: cgKey(), stale: false, dropped: false, notice: '' };
   renderCG();
 }
+// 0.2.0-alpha.10: the reference line under the readout (WCS origin, or a picked point with a way back to the origin)
+function renderCgRef() {
+  const el = $('#cgrefline'); if (!el) return; const R = st.cgRef;
+  el.innerHTML = R ? `CG reference: <b>${esc(R.label || 'picked point')}</b> <span class="hint">at (${R.p.map(v => fmt(v)).join(', ')}) mm from the WCS origin</span>` : 'CG reference: <b>WCS origin (0, 0, 0)</b>';
+  $('#cgrefclear').disabled = !R; view.setCgRef(R?.p ?? null);
+}
 function renderCG() {
+  renderCgRef();
   const el = $('#cgout'), r = st.cg;
   if (r?.dropped) {
     el.className = 'hint stale'; el.innerHTML = `<span class="tag">stale</span> Saved assembly CG was not restored${r.notice ? ' (' + esc(r.notice) + ')' : ''}. Click Calculate CG to compute it for the current selection.`;
@@ -460,9 +781,10 @@ function renderCG() {
     view.setAssemblyCG(null); return;
   }
   el.className = 'cgout' + (r.stale ? ' stale' : '');
+  const R = st.cgRef, c = relativeTo(r.c, R);
   el.innerHTML = `${r.stale ? '<span class="tag">stale</span> ' : ''}<b>Assembly CG</b> · <span id="cgn">${r.n}</span> bod${r.n === 1 ? 'y' : 'ies'} · <span id="cgm">${fmt(r.m)}</span> g
-    <div class="xyz"><span>X</span><b id="cgx">${fmt(r.c[0])}</b><span>mm</span><span>Y</span><b id="cgy">${fmt(r.c[1])}</b><span>mm</span><span>Z</span><b id="cgz">${fmt(r.c[2])}</b><span>mm</span></div>
-    <div class="src">from WCS origin (0, 0, 0)${r.stale ? ' — selection, density or bodies changed; click Calculate CG to refresh' : ''}${r.notice ? ' — ' + esc(r.notice) : ''}</div>`;
+    <div class="xyz"><span>X</span><b id="cgx">${fmt(c[0])}</b><span>mm</span><span>Y</span><b id="cgy">${fmt(c[1])}</b><span>mm</span><span>Z</span><b id="cgz">${fmt(c[2])}</b><span>mm</span></div>
+    <div class="src" id="cgref">${R ? `relative to the CG reference (${esc(R.label || 'picked point')}), along model X, Y, Z · from the WCS origin: ${r.c.map(v => fmt(v)).join(', ')} mm` : 'from WCS origin (0, 0, 0)'}${r.stale ? ' — selection, density or bodies changed; click Calculate CG to refresh' : ''}${r.notice ? ' — ' + esc(r.notice) : ''}</div>`;
   view.setAssemblyCG(r.c, r.stale);
 }
 
@@ -536,7 +858,7 @@ function runHubMesh(uid) {
   w.onmessage = ({ data: d }) => {
     if (d.type === 'progress') stage = d.stage;
     else if (d.type === 'error') fail('fine rotor mesh failed: ' + d.message + ' — using the import mesh');
-    else if (d.type === 'done') { const b = st.bodies.find(x => x.uid === uid); if (b) { b.fine = { vol: d.vol, unc: d.unc, mesh: { ...b.importMesh, ...d.mesh }, ms: d.ms }; b.fineState = ''; } finish(); update(); }
+    else if (d.type === 'done') { const b = st.bodies.find(x => x.uid === uid); if (b) { b.fine = { vol: d.vol, unc: d.unc, mesh: { ...b.importMesh, ...d.mesh }, ms: d.ms }; b.fineState = ''; } finish(); if (b && (b.known || st.groupKnown[b.group])) { applyKnown(); renderBodies(); } update(); } // 0.2.0-alpha.10: a known mass follows the fine volume
   };
   w.onerror = e => { e.preventDefault?.(); fail('fine rotor mesh worker failed (' + (e.message || 'out of memory?') + ') — using the import mesh; choose Fast for this file'); };
   const expect = { bbox: bodyBBox(H), count: H.fileCount, mesh: H.importMesh && { deflection: H.importMesh.deflection, angular: H.importMesh.angular } };
@@ -574,13 +896,15 @@ function renderBalance(fr, sp) {
   const pin = S.pin, sp2 = sp || [0, 50], z0 = Math.min(sp2[0], pin?.z ?? 0), z1 = Math.max(sp2[1], pin?.z ?? 0); view.setPin(pin ? pinPoint(pin, st.axis, z0) : null, pin ? pinPoint(pin, st.axis, z1) : null);
   renderGen(S, sp);
   if (!S.hub) { out.innerHTML = '<p class="hint">Set the <b>Rotor</b> role (one or more bodies) for the static readout (and one body to Boundary for the generator).</p>'; chk.innerHTML = ''; return; }
+  // rotor-balance roles assigned: the row below is the older single-counterweight result (calculation unchanged)
+  const older = ['shaft', 'swing', 'orbit', 'clrc', 'clra', 'clrb'].some(k => Array.isArray(S.hi[k]) ? S.hi[k].length : S.hi[k] >= 0);
   const row = (l, U, a, d = '') => `<tr><td>${l}</td><td><b>${U}</b></td><td>${a}</td><td class="hint">${d}</td></tr>`;
   const ref = `Angles: 0° = +u (world ${b.u.map(v => fmt(v, 4)).join(', ')}), 90° = +v (${b.v.map(v => fmt(v, 4)).join(', ')}), right-handed about the axis direction w (counter-clockwise seen from the +w end). An imbalance angle is the heavy spot; the counterweight goes at +180°.`;
   out.innerHTML = `<table><tr><th></th><th>|U| g·mm</th><th>∠</th><th></th></tr>
-    ${row(`Rotor <i>${esc(S.hub.name)}</i>`, fmt(S.H.mag, 5), ang(S.H.ang), `m ${fmt(S.H.m, 5)} g · CG offset <b id="cgoff">${fmt(S.H.offset, 5)}</b> mm`)}
+    ${row(/^rotor\b/i.test(S.hub.name) ? `<i>${esc(S.hub.name)}</i>` : `Rotor <i>${esc(S.hub.name)}</i>`, fmt(S.H.mag, 5), ang(S.H.ang), `m ${fmt(S.H.m, 5)} g · CG offset <b id="cgoff">${fmt(S.H.offset, 5)}</b> mm`)}
     ${row('Orbiting load', S.lm > 0 && S.pin ? fmt(Math.hypot(...S.loadU), 5) : '—', S.lm > 0 && S.pin ? ang(S.pin.ang) : '—', S.lm > 0 ? `${fmt(S.lm, 5)} g${S.lb ? ' (' + esc(S.lb.name) + ')' : ''} at e ${S.pin ? fmt(S.pin.e, 4) + ' mm' : '? (set the pin)'}` : 'none')}
     ${row('Rotor + load', fmt(S.base.mag, 5), ang(S.base.ang), 'imbalance to cancel')}
-    ${row('<b>Needed counterweight</b>', fmt(S.target.planes[0].mag, 5), ang(S.target.planes[0].ang), 'm·r of the added material')}
+    ${row(older ? '<b>Needed counterweight</b> <i>(older single-counterweight result)</i>' : '<b>Needed counterweight</b>', fmt(S.target.planes[0].mag, 5), ang(S.target.planes[0].ang), older ? 'm·r of one piece that would cancel Rotor + load. The rotor-balance result (swinglink crescent and two rotor counterweights) is in <b>Rotor balance</b>.' : 'm·r of the added material')}
     </table><div class="iso">ISO 1940 (rotor + load, rotor mass ${fmt(S.H.m, 5)} g): ${isoTxt(S.isoBase)}</div>
     <div class="ref" id="angref">${ref}</div>${S.pin?.warn ? `<div class="flag">⚠ ${esc(S.pin.warn)}</div>` : ''}`;
   if (!S.check) { chk.innerHTML = S.hi.cw.length ? '' : '<p class="hint">Check mode: set existing counterweight bodies to <b>Counterweight (existing)</b>.</p>'; return; }
@@ -602,7 +926,7 @@ function renderBalance(fr, sp) {
 // M10: one verdict rendering for check mode and the generator. v: 'pass' | 'fail' | 'unresolved'.
 const hubUncTxt = u => `${fmt(u.hub, 3)}${u.hubFloor ? ` <span id="hubfloor">[mesh ± ${fmt(u.hubMesh, 2)}; set by the CAD-tolerance floor]</span>` : ''}${u.fineRunning ? ' <span class="hint">(fine rotor mesh running)</span>' : ''}`;
 // 0.2.0-alpha.6: when the hub's ± is set by the CAD-tolerance floor, say so (a finer mesh cannot lower it)
-const floorNote = u => u?.hubFloor ? ` The rotor's ± is set by the CAD-tolerance floor (the file declares a ${fmt(u.cad, 3)} mm modelling uncertainty → ${fmt(u.hubFloor, 3)} g·mm); the rotor mesh's own ± is ${fmt(u.hubMesh, 2)} g·mm, so a finer mesh cannot lower it — only a CAD file with a tighter modelling tolerance can.` : u?.fineRunning ? ' The fine hub mesh is still running; the ± will drop when it finishes.' : u?.hubFloorVal > 0 && u.hubMesh > 0 ? ` The hub's mesh ± (${fmt(u.hubMesh, 2)} g·mm) still adds to it on top of the CAD-tolerance floor (${fmt(u.hubFloorVal, 3)} g·mm): a finer hub mesh (Hub mesh: Fine) lowers the ± toward the floor.` : '';
+const floorNote = u => u?.hubFloor ? ` The rotor's ± is set by the CAD-tolerance floor (the file declares a ${fmt(u.cad, 3)} mm modelling uncertainty → ${fmt(u.hubFloor, 3)} g·mm); the rotor mesh's own ± is ${fmt(u.hubMesh, 2)} g·mm, so a finer mesh cannot lower it — only a CAD file with a tighter modelling tolerance can.` : u?.fineRunning ? ' The fine rotor mesh is still running; the ± will drop when it finishes.' : u?.hubFloorVal > 0 && u.hubMesh > 0 ? ` The rotor's mesh ± (${fmt(u.hubMesh, 2)} g·mm) still adds to it on top of the CAD-tolerance floor (${fmt(u.hubFloorVal, 3)} g·mm): a finer rotor mesh (Rotor mesh: Fine) lowers the ± toward the floor.` : '';
 function verdictHtml(v, R, U, limit, id, contain = '', u = null) {
   const ru = `residual ${fmt(R, 5)} ± ${fmt(U, 3)} g·mm`;
   // L22 (0.2.0-alpha.7): the advice depends on what blocks the verdict. U ≥ tol: only a smaller U (finer mesh / accurate
@@ -692,7 +1016,7 @@ function renderGen(S, sp) {
     const ref = Bd || S.hub; view.setBand(ref ? axisFrame() : null, band.w[0], band.w[1], ref ? radialMax(ref) * 1.03 : 0);
   }
   const T = S.target?.planes[0];
-  $('#gendef').textContent = S.hub && Bd ? `default cell ${fmt(defaultCell(bbDiag(Bd)), 3)} mm · leftover tolerance ${fmt(genTol(S).tol, 4)} g·mm (${genTol(S).how})${T ? ` · needed ${fmt(T.mag, 5)} g·mm at ${ang(T.ang)}` : ''}${S.unc && genTol(S).tol < S.unc.base ? ` · ⚠ the tolerance is below the input uncertainty ± ${fmt(S.unc.base, 3)} g·mm (hub + load): the verdict will be "can't resolve" — loosen it or use a finer mesh` : ''}` : 'set one Hub and one Boundary to generate';
+  $('#gendef').textContent = S.hub && Bd ? `default cell ${fmt(defaultCell(bbDiag(Bd)), 3)} mm · leftover tolerance ${fmt(genTol(S).tol, 4)} g·mm (${genTol(S).how})${T ? ` · needed ${fmt(T.mag, 5)} g·mm at ${ang(T.ang)}` : ''}${S.unc && genTol(S).tol < S.unc.base ? ` · ⚠ the tolerance is below the input uncertainty ± ${fmt(S.unc.base, 3)} g·mm (rotor + load): the verdict will be "can't resolve" — loosen it or use a finer mesh` : ''}` : 'set a Rotor and one Boundary to generate';
   const g = genBody(); $('#genremove').hidden = !g; $('#genexp').hidden = !g; $('#exphubl').hidden = $('#expfmt').value !== 'step';
   const el = $('#genout'); if (!g && !st.gen?.needsRegenerate) { el.innerHTML = ''; return; }
   if (!g) { el.innerHTML = `<p class="flag">⚠ ${esc(st.gen.note || 'regenerate the counterweight')}</p>`; return; }
@@ -718,8 +1042,8 @@ function renderGen(S, sp) {
     <tr><td>Leftover (rotor + load + piece)</td><td><span id="genleft">${left ? fmt(left.mag, 5) : '—'}</span> <span id="genleftu">± ${fmt(U, 3)}</span> g·mm${left ? ' at ' + ang(left.ang) : ''}</td><td>tol ${fmt(tol, 4)} g·mm</td></tr></table>
     <div>${verdictTxt}</div> ${r.goal === 'minimal' && !stale ? `<div class="hint" id="gengoal">The input uncertainty ± ${fmt(r.unc, 3)} g·mm is not below the tolerance ${fmt(r.tol, 4)} g·mm, so no piece can PASS; the generator minimised the leftover |R| instead (it stops at |R| + U ≤ tol when that is reachable).</div>` : ''}
     <div>${cline}</div>
-    <div class="hint">± = input uncertainty: hub ${S.unc ? hubUncTxt(S.unc) : fmt(0, 3)} + load ${fmt(S.unc?.load || 0, 3)} g·mm from the bodies' mass-property ± (the piece's own mesh is exact).</div>
-    <div class="hint">${r.cells ? `${esc(r.cells)} cells of ${fmt(r.cell, 3)} × ${fmt(r.cell, 3)} × ${fmt(r.cellW, 3)} mm · ${esc(r.iterations)} mesh iteration${r.iterations === 1 ? '' : 's'} · ${esc(r.tris)} triangles · ${esc(r.components)} piece${r.components === 1 ? '' : 's'}${r.open ? `, ${esc(r.open)} open edges` : ', closed'} · ` : 'restored from the session (containment and hub contact re-measured) · '}${hline}${r.cells ? ` · inside hub ${esc(r.insideHub)}, outside band ${esc(r.outsideBand)} · ${esc(r.inset || 0)} vertices inset by ${fmt(r.margin || 0, 3)} mm, ${esc(r.split || 0)} edges split · ${fmt(r.ms / 1000, 3)} s` : ''}${r.notes?.length ? ' · ' + esc(r.notes.join('; ')) : ''}</div>
+    <div class="hint">± = input uncertainty: rotor ${S.unc ? hubUncTxt(S.unc) : fmt(0, 3)} + load ${fmt(S.unc?.load || 0, 3)} g·mm from the bodies' mass-property ± (the piece's own mesh is exact).</div>
+    <div class="hint">${r.cells ? `${esc(r.cells)} cells of ${fmt(r.cell, 3)} × ${fmt(r.cell, 3)} × ${fmt(r.cellW, 3)} mm · ${esc(r.iterations)} mesh iteration${r.iterations === 1 ? '' : 's'} · ${esc(r.tris)} triangles · ${esc(r.components)} piece${r.components === 1 ? '' : 's'}${r.open ? `, ${esc(r.open)} open edges` : ', closed'} · ` : 'restored from the session (containment and rotor contact re-measured) · '}${hline}${r.cells ? ` · inside rotor ${esc(r.insideHub)}, outside band ${esc(r.outsideBand)} · ${esc(r.inset || 0)} vertices inset by ${fmt(r.margin || 0, 3)} mm, ${esc(r.split || 0)} edges split · ${fmt(r.ms / 1000, 3)} s` : ''}${r.notes?.length ? ' · ' + esc(r.notes.join('; ')) : ''}</div>
     <div class="hint">The piece is a Counterweight in check mode above and a row in the body table. Export it below (STL or faceted STEP, mm, model coordinates).</div>`;
 }
 let gjob = null;
@@ -807,7 +1131,7 @@ function exportGen() {
       finish(); const size = typeof d.data === 'string' ? d.data.length : d.data.byteLength;
       save(file, d.data, kind === 'step' ? 'application/step' : 'model/stl'); st.lastExport = { file, size, kind };
       const ref = (d.report || []).filter(r => !r.solid);
-      msg(`exported ${file} (${(size / 1024).toFixed(0)} kB${hub ? ', rotor + piece as separate bodies' : ''}${(d.report || []).filter(r => r.solid).length ? ', ' + d.report.filter(r => r.solid).map(r => r.name).join(' + ') + ' as closed solids' : ''}${d.skipped ? `, ${d.skipped} zero-area facets left out` : ''})${ref.map(r => ` — the hub mesh could not be closed (${r.reason}), so it is written as a reference surface (${r.name}, an open shell), not a solid`).join('')}`, ref.length > 0);
+      msg(`exported ${file} (${(size / 1024).toFixed(0)} kB${hub ? ', rotor + piece as separate bodies' : ''}${(d.report || []).filter(r => r.solid).length ? ', ' + d.report.filter(r => r.solid).map(r => r.name).join(' + ') + ' as closed solids' : ''}${d.skipped ? `, ${d.skipped} zero-area facets left out` : ''})${ref.map(r => ` — the rotor mesh could not be closed (${r.reason}), so it is written as a reference surface (${r.name}, an open shell), not a solid`).join('')}`, ref.length > 0);
     }
   };
   w.onerror = e => { e.preventDefault?.(); finish(); msg('export worker failed: ' + (e.message || 'out of memory?'), true); };
@@ -860,13 +1184,23 @@ function exportAs(kind) {
   const { fr, r1 } = update();
   if (kind === 'step') return st.tools.some(t => valid(t) && t.sign > 0) || st.tools.some(valid) ? save('counterweights.stp', toStep(st.tools), 'application/step') : status('No valid tools to export');
   const assemblyCGJson = exportAssemblyCG(st.cg, st.bodies, st.sels);
-  const cgRows = assemblyCGJson ? [['assembly CG', 'X mm', assemblyCGJson.c[0]], ['assembly CG', 'Y mm', assemblyCGJson.c[1]], ['assembly CG', 'Z mm', assemblyCGJson.c[2]], ['assembly CG', 'mass g', assemblyCGJson.mass], ['assembly CG', 'bodies', (st.cg.names || []).join(';')], ['assembly CG', 'stale', !!assemblyCGJson.stale]] : [];
+  // 0.2.0-alpha.10: c stays from the WCS origin; with a CG reference point the relative coordinates are added
+  if (assemblyCGJson && st.cgRef) assemblyCGJson.relative = { reference: st.cgRef.p, label: st.cgRef.label, c: relativeTo(assemblyCGJson.c, st.cgRef), note: 'c minus the reference point, along model X, Y, Z (mm)' };
+  const rel = assemblyCGJson?.relative, cgRows = assemblyCGJson ? [['assembly CG', 'X mm', assemblyCGJson.c[0]], ['assembly CG', 'Y mm', assemblyCGJson.c[1]], ['assembly CG', 'Z mm', assemblyCGJson.c[2]], ['assembly CG', 'mass g', assemblyCGJson.mass], ['assembly CG', 'bodies', (st.cg.names || []).join(';')], ['assembly CG', 'stale', !!assemblyCGJson.stale],
+    ...(rel ? [['assembly CG', 'reference point (WCS mm)', rel.reference.join(' ')], ['assembly CG', 'X rel mm', rel.c[0]], ['assembly CG', 'Y rel mm', rel.c[1]], ['assembly CG', 'Z rel mm', rel.c[2]]] : [])] : [];
   if (kind === 'csv') return save('counterweights.csv', 'tool,kind,role,sign,removal,param,value\n' + st.tools.flatMap(t => [...PARAMS[t.kind], ...COMMON_PARAMS].map(k => [t.name, t.kind, t.role, t.sign, t.sign < 0, k, t[k]].join(','))).join('\n') +
     `\n\n${resRows(r1, axisNames(fr)).map(r => r.join(',')).join('\n')}${cgRows.length ? '\n' + cgRows.map(r => r.join(',')).join('\n') : ''}\n`, 'text/csv');
   save('balance-session.json', JSON.stringify({ app: 'rotating-assembly-balancer', version: VERSION, bodyVisibility: 'display', units: { length: 'mm', mass: 'g', density: 'kg/m3' },
-    axis: axisJson(axisNames(fr)), bodies: st.bodies.filter(b => !b.generated).map((b, i) => ({ ...bodyRef(b, i), on: b.on, rho: b.rho, src: b.src, removal: b.sign < 0, mass: bmass(b), role: roleOf(b), mat: b.mat ?? materialId(b.rho), group: b.group || '' })),
+    axis: axisJson(axisNames(fr)), bodies: st.bodies.filter(b => !b.generated).map((b, i) => ({ ...bodyRef(b, i), on: b.on, rho: b.rho, src: b.src, removal: b.sign < 0, mass: bmass(b), role: roleOf(b), mat: b.mat ?? materialId(b.rho), group: b.group || '', ...(b.known ? { known: b.known } : {}) })),
+    list: listSession(), cgRef: st.cgRef,
     balance: exportBalance(st.bal, st.bodies), generated: genSession(), rotor: exportRotor(st.rot),
     tools: st.tools.map(t => ({ ...t, removal: t.sign < 0 })), residual: resJson(r1, axisNames(fr)), assemblyCG: assemblyCGJson, optimisation: st.last }, null, 1), 'application/json');
+}
+// 0.2.0-alpha.10: the manual list order (indices into bodies[]), group known masses and the removed parts (so a reload of
+// the STEP plus this file removes them again)
+function listSession() {
+  const real = st.bodies.filter(b => !b.generated), order = manualOrder(st.bodies, st.man).map(i => real.indexOf(st.bodies[i])).filter(i => i >= 0);
+  return { order, groups: st.groupKnown, removed: [...st.removed.filter(b => !st.bodies.includes(b)).map(b => bodyRef(b, -1)), ...st.removedRefs] };
 }
 function loadSession(j) {
   if (!j || typeof j !== 'object' || !Array.isArray(j.tools)) return status('JSON has no tools[]');
@@ -874,7 +1208,7 @@ function loadSession(j) {
   // current state untouched (and a failing commit is rolled back).
   let S;
   try { S = stageSession(j); } catch (e) { card('err', `<b>Session not loaded</b>: ${esc(e.message)} — nothing was changed.`); return status('Session load failed (nothing changed)'); }
-  const prev = { tools: st.tools, bodies: st.bodies, bal: st.bal, gen: st.gen, check: st.check, axis: st.axis, sels: st.sels, sel: st.sel, cg: st.cg, rot: st.rot };
+  const prev = { tools: st.tools, bodies: st.bodies, bal: st.bal, gen: st.gen, check: st.check, axis: st.axis, sels: st.sels, sel: st.sel, cg: st.cg, rot: st.rot, man: st.man, cgRef: st.cgRef, groupKnown: st.groupKnown, removed: st.removed, removedRefs: st.removedRefs };
   try { commitSession(S); }
   catch (e) {
     Object.assign(st, prev); view.setOutside(null); renderBalanceInputs(); renderBodies(); renderTools(); renderAxis(); update();
@@ -884,17 +1218,26 @@ function loadSession(j) {
 function stageSession(j) {
   // H4: tools are rebuilt from schema-checked fields only (src/session-schema.js)
   let badTools = 0; const tools = j.tools.slice(0, 200).flatMap(t => { const { o, bad } = cleanTool(t); badTools += bad; return o ? [makeTool(o.kind, o)] : []; });
-  const bodies = st.bodies.filter(b => !b.generated).map(b => ({ ...b }));
+  let bodies = st.bodies.filter(b => !b.generated).map(b => ({ ...b }));
+  // 0.2.0-alpha.10: parts removed in the saved session are removed again (matched like any saved body); unmatched ones are kept for the next save
+  const { list, bad: badList } = cleanList(j.list), { ref: cgRef, bad: badRef } = cleanCgRef(j.cgRef);
+  let removed = [], removedRefs = [];
+  if (list.removed.length) { const m = matchBodies(list.removed, bodies); removed = m.map.filter(i => i >= 0).map(i => bodies[i]); removedRefs = list.removed.filter((_, k) => m.map[k] < 0); bodies = bodies.filter(b => !removed.includes(b)); }
   const out = restoreSession(j, bodies), rb = restoreBalance(j.balance, bodies);
+  const man = list.order.map(si => bodies[out.densMatch.map[si]]).filter(Boolean), groupKnown = list.groups;
   for (const b of bodies) b.mat ??= materialId(b.rho);
   const gen = stageGenerated(j.generated), rot = restoreRotor(j.rotor);
   const ax = j.axis && typeof j.axis === 'object' ? j.axis : {}, a = makeAxis(ax.point || ax.origin || [0, 0, 0], ax.direction || (Array.isArray(ax.R) ? ax.R.slice(6, 9) : null) || [0, 0, 1]); // 0.1.x sessions: origin + R
   const src = typeof (ax.source ?? ax.choice) === 'string' ? (ax.source ?? ax.choice) : '';
-  return { tools, badTools, bodies, out, rb, gen, rot, a, src, hasCG: !!out.cg, densStale: out.densMatch.stale && (Array.isArray(j.bodies) ? j.bodies.length : 0) };
+  return { tools, badTools, bodies, out, rb, gen, rot, a, src, hasCG: !!out.cg, densStale: out.densMatch.stale && (Array.isArray(j.bodies) ? j.bodies.length : 0), man, groupKnown, removed, removedRefs, cgRef, badList: badList + badRef };
 }
 function commitSession(S) {
   st.tools = S.tools; st.bodies = S.bodies; if (S.gen.body) st.bodies.push(S.gen.body); st.gen = S.gen.gen;
   st.bal = S.rb.bal; st.check = null; view.setOutside(null); st.rot = S.rot.rot; rotor?.reset();
+  st.man = S.man; st.groupKnown = S.groupKnown; st.removed = S.removed; st.removedRefs = S.removedRefs; st.cgRef = S.cgRef; hist.clear(); renderHist();
+  const kn = applyKnown(); if (kn.length) card('warn', `Session: known mass — ${esc(kn.join('; '))}.`);
+  if (S.badList) card('warn', `Session: ${S.badList} invalid list / CG-reference field${S.badList > 1 ? 's' : ''} ignored.`);
+  if (S.removed.length) card('info quiet', `Session: ${S.removed.length} part${S.removed.length > 1 ? 's' : ''} removed in the saved session ${S.removed.length > 1 ? 'were' : 'was'} removed again (${esc(S.removed.map(b => b.name).join(', '))}).`);
   for (let i = 0; i < st.bodies.length; i++) { if (!st.bodies[i].group) delete st.bodies[i].group; view.showBody(i, st.bodies[i].on !== false); }
   if (S.rot.bad) card('warn', `Session: ${S.rot.bad} invalid rotor-balance field${S.rot.bad > 1 ? 's' : ''} ignored.`);
   if (S.badTools) card('warn', `Session: ${S.badTools} invalid tool field${S.badTools > 1 ? 's' : ''} ignored.`);
@@ -917,13 +1260,14 @@ function commitSession(S) {
 }
 
 const drop = $('#drop');
-['dragover', 'dragenter'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragover', 'dragenter'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); if (!rowDrag) drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
-document.addEventListener('drop', e => loadFiles([...e.dataTransfer.files]).catch(err => status('Error: ' + err.message)));
+// 0.2.0-alpha.10: a parts-list row drag is not a file drop
+document.addEventListener('drop', e => { if (rowDrag || !e.dataTransfer?.files?.length) { rowDrag = null; clearDropMarks(); return; } loadFiles([...e.dataTransfer.files]).catch(err => status('Error: ' + err.message)); });
 $('#file').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; loadFiles(files).catch(err => status('Error: ' + err.message)); }); // cleared so the same file can be added again
 try { $('#view') && view.setDisplay && createViewbar($('#view'), view); } catch (e) { console.warn('viewer toolbar', e); }
 rotor = createRotor({ st, $, esc, fmt, view, status, pinNow, save, changed: () => { } });
 ui = createUI({ st, $, esc, fmt, bmass, roleOf, ROLES, derive, select, startPick, update, view, status, pct, openTxt, srcText, roleBadge, axisFrame, materialName, materialId, renderBodies, renderBalanceInputs, roleIndex, pinNow, setAxis, PRESET, runGen: () => $('#gen').click() });
 renderAxis(); setAxis(st.axis, 'Z');
 renderBalanceInputs(); renderNX();
-window.rab = { safeName, st, view, nxTSV, balanceState, genKey, ui, rotor }; // rotor: 0.2.0-alpha.9 rotor balance // test hook (tools/ui-smoke.cjs)
+window.rab = { safeName, st, view, nxTSV, balanceState, genKey, ui, rotor, parts: { moveRows, hist: () => hist.state(), edges: i => edgesOf(st.bodies[i]), snapHit } }; // rotor: 0.2.0-alpha.9 rotor balance // test hook (tools/ui-smoke.cjs)

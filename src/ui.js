@@ -2,21 +2,29 @@
 // counterweights, drive pin, spin axis, boundary, generate), sortable compact parts list, body / residual info popovers
 // and the folds. The guide only drives the existing controls (role selects, pick buttons, pin boxes, axis presets,
 // Generate) — every control stays available, and "Skip guide — use all controls" is on every step.
-const STEPS = ['Rotor & weights', 'Drive pin', 'Spin axis', 'Boundary', 'Generate'];
-const NEXT = ['', 'Next: drive pin →', 'Next: spin axis →', 'Next: boundary →', 'Next: generate →'];
+// 0.2.0-alpha.10: the guide opens with a choice of path. "single" is the older flow (one Rotor, one Boundary, one piece);
+// "rotor" assigns the rotor-balance roles (Rotor, Driveshaft, Swinglink centre, Orbiting unit, Crescent space, Rotor CW
+// space A / B), picks the drive pin and the spin axis, and ends at the Rotor balance section. It needs no Boundary.
+const FLOWS = {
+  single: { ids: ['rotor', 'pin', 'axis', 'boundary', 'gen'], steps: ['Rotor & weights', 'Drive pin', 'Spin axis', 'Boundary', 'Generate'], next: ['', 'Next: drive pin →', 'Next: spin axis →', 'Next: boundary →', 'Next: generate →'] },
+  rotor: { ids: ['rrotor', 'rswing', 'rspace', 'pin', 'axis', 'rready'], steps: ['Rotor & shaft', 'Swinglink & orbit', 'Clearance spaces', 'Drive pin', 'Spin axis', 'Rotor balance'],
+    next: ['', 'Next: swinglink & orbiting unit →', 'Next: clearance spaces →', 'Next: drive pin →', 'Next: spin axis →', 'Next: rotor balance →'] },
+};
 const SORT_DEFAULT_DIR = { name: 1, role: 1, rho: -1, mass: -1 };
 const SORT_LABEL = { name: 'body name', role: 'role', rho: 'density', mass: 'mass' };
 
 // Display order of the parts list. sort = { key: 'name' | 'role' | 'rho' | 'mass', dir: 1 | -1 } or null (file order).
 // Ties keep the file order; a Boundary ("region", no mass) sorts after every mass.
-export function sortOrder(bodies, sort, { bmass, roleOf, label }) {
-  const idx = bodies.map((_, i) => i); if (!sort || !SORT_DEFAULT_DIR[sort.key]) return idx;
+// 0.2.0-alpha.10: base = the manual order (drag); with no sort it is the order, with a sort it breaks ties
+export function sortOrder(bodies, sort, { bmass, roleOf, label }, base = null) {
+  const idx = base && base.length === bodies.length ? base.slice() : bodies.map((_, i) => i); if (!sort || !SORT_DEFAULT_DIR[sort.key]) return idx;
+  const rank = new Map(idx.map((i, n) => [i, n]));
   const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }), d = sort.dir < 0 ? -1 : 1;
   const val = b => sort.key === 'rho' ? b.rho : sort.key === 'mass' ? (roleOf(b) === 'boundary' ? null : bmass(b)) : sort.key === 'role' ? label(roleOf(b)) : b.name;
   return idx.sort((i, j) => {
     const a = val(bodies[i]), b = val(bodies[j]);
-    if (a == null || b == null || Number.isNaN(a) || Number.isNaN(b)) return (a == null || Number.isNaN(a)) - (b == null || Number.isNaN(b)) || i - j;
-    const c = typeof a === 'string' ? coll.compare(a, b) : a - b; return c ? d * c : i - j;
+    if (a == null || b == null || Number.isNaN(a) || Number.isNaN(b)) return (a == null || Number.isNaN(a)) - (b == null || Number.isNaN(b)) || rank.get(i) - rank.get(j);
+    const c = typeof a === 'string' ? coll.compare(a, b) : a - b; return c ? d * c : rank.get(i) - rank.get(j);
   });
 }
 
@@ -49,7 +57,7 @@ export function bodyInfoHtml(b, c) {
 }
 
 export function createUI(c) {
-  const { st, $, esc, fmt } = c, g = { active: false, step: 1, cwNone: false, pinNone: false, axisMode: null, last: '' };
+  const { st, $, esc, fmt } = c, g = { active: false, step: 0, mode: null, cwNone: false, pinNone: false, axisMode: null, last: '' };
   let pop = null; // { el, anchor, pinned, kind }
   // ---------- folds (details) opened by buttons ----------
   const setFold = (id, open) => { const d = $('#' + id); if (!d) return; d.open = open ?? !d.open; document.querySelectorAll(`[data-fold="${id}"]`).forEach(b => b.setAttribute('aria-expanded', String(d.open))); };
@@ -111,7 +119,7 @@ export function createUI(c) {
     const real = st.bodies.some(b => !b.generated);
     $('#startbal').hidden = !real || g.active; $('#guide').hidden = !g.active; renderPill();
     $('#partscnt').textContent = g.active ? '· click to select' : `· ${st.bodies.length}`;
-    const s = st.ui.sort; $('#sortcap').innerHTML = g.active ? '' : s ? `sorted by <b>${SORT_LABEL[s.key]}</b> ${s.dir > 0 ? '↑' : '↓'} · click a header to sort` : 'click a header to sort';
+    const s = st.ui.sort; $('#sortcap').innerHTML = g.active ? '' : s ? `sorted by <b>${SORT_LABEL[s.key]}</b> ${s.dir > 0 ? '↑' : '↓'} · drag a row for manual order` : 'manual order · drag rows to reorder · click a header to sort';
     document.querySelectorAll('#bodies th[data-sort]').forEach(th => { const on = s?.key === th.dataset.sort; th.classList.toggle('sorted', on); th.classList.toggle('asc', on && s.dir > 0); th.classList.toggle('desc', on && s.dir < 0); th.setAttribute('aria-sort', on ? (s.dir > 0 ? 'ascending' : 'descending') : 'none'); });
   }
   let lastFocus = null;
@@ -124,21 +132,33 @@ export function createUI(c) {
   const nm = i => esc(B()[i]?.name ?? '');
   const massTxt = i => roleOf(B()[i]) === 'boundary' ? 'region' : `${fmt(c.bmass(B()[i]))} g`;
   const selOne = () => st.sels.length === 1 ? st.sel : -1;
-  function startGuide() { Object.assign(g, { active: true, step: 1, cwNone: false, pinNone: false, axisMode: null, last: '' }); closePop(); render(); chrome(); $('#guide').scrollIntoView({ block: 'nearest' }); $('#guide').querySelector('.g-q')?.focus?.(); }
+  // The guide opens on the choice of path, with nothing selected (an unrelated selected body used to be offered at step 1).
+  function startGuide() { Object.assign(g, { active: true, step: 0, mode: null, cwNone: false, pinNone: false, axisMode: null, last: '' }); closePop(); if (st.sels.length || st.sel >= 0) c.select(-1, 'list'); render(); chrome(); $('#guide').scrollIntoView({ block: 'nearest' }); $('#guide').querySelector('.g-q')?.focus?.(); }
   function endGuide(skip) {
     g.active = false; if (st.pick) c.startPick(st.pick.mode); // cancels a pick in progress
     if (skip) ['balancefold', 'generatefold', 'rotorfold', 'advanced'].forEach(id => setFold(id, true));
     $('#guide').innerHTML = ''; g.last = ''; chrome(); $('#startbal').focus();
   }
-  function go(n) { g.step = Math.max(1, Math.min(5, n)); if (st.pick) c.startPick(st.pick.mode); render(); $('#guide').querySelector('.g-q')?.focus(); }
+  const flow = () => FLOWS[g.mode] || FLOWS.single, sid = () => g.step === 0 || !g.mode ? 'mode' : flow().ids[g.step - 1];
+  function go(n) { if (n < 1) { g.step = 0; g.mode = null; } else g.step = Math.min(flow().ids.length, n); if (g.mode === 'rotor' && (st.sels.length || st.sel >= 0)) c.select(-1, 'list'); /* each rotor-balance step starts with nothing selected */ if (st.pick) c.startPick(st.pick.mode); render(); $('#guide').querySelector('.g-q')?.focus(); }
   function guideAction(a, el) {
     const s1 = selOne();
     if (a === 'skip') return endGuide(true);
+    if (a === 'path') { g.mode = el.dataset.m === 'rotor' ? 'rotor' : 'single'; return go(1); }
     if (a === 'back') return go(g.step - 1);
     if (a === 'next') return go(g.step + 1);
     if (a === 'unrole') { setRole(+el.dataset.i, ''); return render(); }
     // 0.2.0-alpha.9: the Rotor can be several bodies; "Set as rotor" makes the selection the rotor (replacing the previous one)
     if (a === 'rotor' && st.sels.length) { const sel = st.sels.slice(); B().forEach((b, i) => { if (roleOf(b) === 'hub' && !sel.includes(i)) setRole(i, ''); }); for (const i of sel) if (roleOf(B()[i]) !== 'hub') setRole(i, 'hub'); return render(); }
+    // rotor-balance roles: several bodies (Driveshaft, Swinglink centre, Orbiting unit) or exactly one (the three spaces)
+    if (a === 'role' && st.sels.length) {
+      const role = el.dataset.r, one = ['clrc', 'clra', 'clrb'].includes(role);
+      if (one && st.sels.length !== 1) return render();
+      for (const i of st.sels) if (roleOf(B()[i]) !== 'hub' || role === 'hub') setRole(i, role);
+      return render();
+    }
+    if (a === 'shaft' && s1 >= 0) { setRole(s1, 'shaft'); return render(); }
+    if (a === 'rotorbal') { endGuide(false); setFold('rotorfold', true); $('#rotorfold').scrollIntoView({ block: 'start' }); return; }
     if (a === 'cw') { for (const i of st.sels) if (roleOf(B()[i]) !== 'hub' && roleOf(B()[i]) !== 'boundary') setRole(i, 'cw'); g.cwNone = false; return render(); }
     if (a === 'cwnone') { g.cwNone = !g.cwNone; if (g.cwNone) B().forEach((b, i) => { if (roleOf(b) === 'cw' && !b.generated) setRole(i, ''); }); return render(); }
     if (a === 'pinpick') { g.pinNone = false; c.startPick('pin'); return render(); }
@@ -166,24 +186,51 @@ export function createUI(c) {
   const chipX = (cls, txt, i, act = 'unrole', title = 'Remove') => `<span class="chip ${cls}">${txt}<button class="x" data-g="${act}"${i != null ? ` data-i="${i}"` : ''} title="${title}" aria-label="${title}">×</button></span>`;
   const vec = a => `(${a.map(v => fmt(v, 3)).join(', ')})`;
   function stepHtml() {
-    const r = ix(), s1 = selOne(), sel = s1 >= 0 ? B()[s1] : null, n = g.step;
+    const r = ix(), s1 = selOne(), sel = s1 >= 0 ? B()[s1] : null, n = sid();
     const cws = B().map((b, i) => roleOf(b) === 'cw' && !b.generated ? i : -1).filter(i => i >= 0);
-    if (n === 1) return { q: 'Which parts are the rotor and the counterweights?', sub: 'Click a part in the list or in the 3-D view, then say what it is.', ok: r.hub >= 0, body: `
+    const roleChips = (list, cls) => list.length ? list.map(i => chipX(cls, `${nm(i)} · ${massTxt(i)}`, i)).join('') : '<span class="chip empty">none yet</span>';
+    const one = (k, cls) => r[k] >= 0 ? chipX(cls, `${nm(r[k])} · region`, r[k]) : '<span class="chip empty">none yet</span>';
+    const selLine = `<span class="lab">Selected:</span> <b>${sel ? esc(sel.name) : st.sels.length > 1 ? `${st.sels.length} parts` : '—'}</b>`;
+    if (n === 'mode') return { q: 'What do you want to balance?', sub: 'Pick a path. Either way every control stays available, and you can skip the guide at any time.', ok: false, noNext: true, body: `
+      <div class="g-paths"><button class="g-opt" data-g="path" data-m="rotor" id="gpath-rotor"><span class="rd"></span><span><span class="t">Rotor balance</span><span class="d">Assign the Rotor, Driveshaft, Swinglink centre, Orbiting unit, Crescent space and the two Rotor CW spaces; then pick the drive pin and the spin axis. Rotor balance generates the swinglink crescent and the two rotor counterweights. No Boundary needed.</span></span></button>
+      <button class="g-opt" data-g="path" data-m="single" id="gpath-single"><span class="rd"></span><span><span class="t">Single counterweight (older flow)</span><span class="d">One Rotor, existing counterweights, drive pin, spin axis and one Boundary; generates one piece inside the Boundary.</span></span></button></div>` };
+    if (n === 'rrotor') return { q: 'Which parts are the rotor and the driveshaft?', sub: 'Click a part in the list or in the 3-D view (Ctrl/⌘-click for several), then say what it is. The rotor can be several parts (core, magnets, rivets…).', ok: r.hubs.length > 0, body: `
+      <div class="g-slot"><span class="lab">Rotor</span>${roleChips(r.hubs, 'hub')}</div>
+      <div class="g-slot"><span class="lab">Driveshaft</span>${roleChips(r.shaft, 'shaft')}</div>
+      <div class="g-act">${selLine} <button data-g="rotor" class="primary" ${!st.sels.length ? 'disabled' : ''}>Set as rotor</button><button data-g="role" data-r="shaft" ${!st.sels.length ? 'disabled' : ''}>Add as driveshaft</button></div>
+      ${!r.hubs.length ? '<p class="g-warn">Pick the rotor (the part or parts to balance) to continue.</p>' : ''}` };
+    if (n === 'rswing') return { q: 'Which parts are the swinglink centre and the orbiting unit?', sub: 'The swinglink centre is the central portion that rides on the drive pin; the generated crescent completes it. The orbiting unit is the scroll, tip seal and what rides with them.', ok: r.swing.length > 0 && r.orbit.length > 0, body: `
+      <div class="g-slot"><span class="lab">Swinglink centre</span>${roleChips(r.swing, 'swing')}</div>
+      <div class="g-slot"><span class="lab">Orbiting unit</span>${roleChips(r.orbit, 'orbit')}</div>
+      <div class="g-act">${selLine} <button data-g="role" data-r="swing" class="primary" ${!st.sels.length ? 'disabled' : ''}>Add as swinglink centre</button><button data-g="role" data-r="orbit" ${!st.sels.length ? 'disabled' : ''}>Add as orbiting unit</button></div>
+      ${!r.swing.length || !r.orbit.length ? '<p class="g-warn">Both are needed to continue.</p>' : ''}` };
+    if (n === 'rspace') { const sp = r.clrc >= 0 || r.clra >= 0 || r.clrb >= 0, dis = s1 < 0 ? 'disabled' : '';
+      return { q: 'Which bodies are the clearance spaces?', sub: 'One body each: the space the swinglink crescent and each rotor counterweight may fill. They are regions, not material. Select one body, then say which space it is.', ok: sp, body: `
+      <div class="g-slot"><span class="lab">Crescent space</span>${one('clrc', 'bnd')}</div>
+      <div class="g-slot"><span class="lab">Rotor CW space A</span>${one('clra', 'bnd')}</div>
+      <div class="g-slot"><span class="lab">Rotor CW space B</span>${one('clrb', 'bnd')}</div>
+      <div class="g-act">${selLine} <button data-g="role" data-r="clrc" ${dis}>Crescent space</button><button data-g="role" data-r="clra" ${dis}>Rotor CW space A</button><button data-g="role" data-r="clrb" ${dis}>Rotor CW space B</button></div>
+      ${!sp ? '<p class="g-warn">Set at least one clearance space to continue.</p>' : r.clrc < 0 || r.clra < 0 || r.clrb < 0 ? '<p class="g-warn">Not all three are set; Rotor balance only generates the pieces whose space is set.</p>' : ''}` }; }
+    if (n === 'rready') { const row = (k, v, ok) => `<tr><td>${k}</td><td>${v}</td><td class="${ok ? '' : 'miss'}">${ok ? '✓' : 'missing'}</td></tr>`, nms = l => l.map(nm).join(', '), pin = c.pinNow(), pre = c.PRESET[st.axis.src], done = r.hubs.length && r.swing.length && r.orbit.length && (r.clrc >= 0 || r.clra >= 0 || r.clrb >= 0);
+      return { q: 'Ready for Rotor balance', sub: 'The roles are set. Rotor balance generates the swinglink crescent and the two rotor counterweights; no Boundary is used.', ok: !!done, last: true, body: `
+      <table class="g-sum">${row('Rotor', r.hubs.length ? nms(r.hubs) : '—', r.hubs.length > 0)}${row('Driveshaft', r.shaft.length ? nms(r.shaft) : 'none', true)}${row('Swinglink centre', r.swing.length ? nms(r.swing) : '—', r.swing.length > 0)}${row('Orbiting unit', r.orbit.length ? nms(r.orbit) : '—', r.orbit.length > 0)}${row('Crescent space', r.clrc >= 0 ? nm(r.clrc) : '—', r.clrc >= 0)}${row('Rotor CW space A', r.clra >= 0 ? nm(r.clra) : '—', r.clra >= 0)}${row('Rotor CW space B', r.clrb >= 0 ? nm(r.clrb) : '—', r.clrb >= 0)}${row('Drive pin', pin ? `e ${fmt(pin.e, 3)} mm, angle ${fmt(pin.ang, 1)}°` : 'none', true)}${row('Spin axis', pre ? `${st.axis.src} through ${st.axis.p.every(v => v === 0) ? 'the origin' : vec(st.axis.p)}` : `through ${vec(st.axis.p)}, û ${vec(st.axis.d)}`, true)}</table>
+      <p class="hint">Next: Rotor balance opens. Check the material of each piece, then Generate.</p>` }; }
+    if (n === 'rotor') return { q: 'Which parts are the rotor and the counterweights?', sub: 'Click a part in the list or in the 3-D view, then say what it is.', ok: r.hub >= 0, body: `
       <div class="g-slot"><span class="lab">Rotor</span>${r.hubs.length ? r.hubs.map(i => chipX('hub', `${nm(i)} · ${massTxt(i)}`, i)).join('') : '<span class="chip empty">none yet</span>'}</div>
       <div class="g-slot"><span class="lab">Counterweights</span>${cws.map(i => chipX('cw', `${nm(i)} · ${massTxt(i)}`, i)).join('')}${g.cwNone && !cws.length ? '<span class="chip ok">none</span>' : '<span class="chip empty">add more below</span>'}</div>
       <div class="g-slot"><button class="lnk" data-g="cwnone">${g.cwNone ? 'there are some after all' : 'there are none'}</button></div>
-      <div class="g-act"><span class="lab">Selected:</span> <b>${sel ? esc(sel.name) : st.sels.length > 1 ? `${st.sels.length} parts` : '—'}</b> <button data-g="rotor" ${!st.sels.length ? 'disabled' : ''}>Set as rotor</button><button data-g="cw" class="primary" ${!st.sels.length ? 'disabled' : ''}>Add as counterweight</button></div>
+      <div class="g-act"><span class="lab">Selected:</span> <b>${sel ? esc(sel.name) : st.sels.length > 1 ? `${st.sels.length} parts` : '—'}</b> <button data-g="rotor" class="primary" ${!st.sels.length ? 'disabled' : ''}>Set as rotor</button><button data-g="cw" ${!st.sels.length ? 'disabled' : ''}>Add as counterweight</button></div>
       ${r.hub < 0 ? '<p class="g-warn">Pick the rotor (the part or parts to balance) to continue.</p>' : ''}` };
-    if (n === 2) {
-      const pin = c.pinNow(), pb = st.pinBody != null && B()[st.pinBody] ? st.pinBody : -1, picking = st.pick?.mode === 'pin';
-      return { q: 'Which part is the drive pin?', sub: 'Click the pin’s round surface in the 3-D view, or pick its row. No pin on this assembly? Skip the step.', ok: !!pin || g.pinNone, body: `
+    if (n === 'pin') {
+      const rf = g.mode === 'rotor', pin = c.pinNow(), pb = st.pinBody != null && B()[st.pinBody] ? st.pinBody : -1, picking = st.pick?.mode === 'pin';
+      return { q: rf ? 'Where is the drive pin?' : 'Which part is the drive pin?', sub: rf ? 'The drive pin is picked as a cylindrical face: click the pin’s round surface in the 3-D view. The Drive pin body itself belongs with the Driveshaft (give it that role in the list); there is no separate drive-pin role. No pin on this assembly? Skip the step.' : 'Click the pin’s round surface in the 3-D view, or pick its row. No pin on this assembly? Skip the step.', ok: !!pin || g.pinNone, body: `
       <div class="g-slot"><span class="lab">Drive pin</span>${pin ? chipX('pin', pb >= 0 ? `${nm(pb)} · ${massTxt(pb)}` : pin.src === 'pick' ? 'picked pin' : 'typed pin', null, 'pinclear', 'Remove the pin') : g.pinNone ? '<span class="chip ok">no drive pin</span>' : '<span class="chip empty">none yet</span>'}</div>
       <div class="g-slot"><span class="lab">Pin position</span>${pin ? `orbit radius e = ${fmt(pin.e, 4)} mm · angle = ${fmt(pin.ang, 2)}°` : '<span class="hint">—</span>'}</div>
       <div class="g-act"><button data-g="pinpick" class="${picking ? 'on' : 'primary'}">${picking ? 'Picking… click the pin surface' : 'Pick pin surface in 3-D'}</button><button data-g="pinnone" class="${g.pinNone ? 'on' : ''}">This assembly has no drive pin</button></div>
-      ${sel ? `<div class="g-act"><span class="lab">Selected:</span> <b>${esc(sel.name)}</b> <button data-g="pincg" title="Use the selected part's CG (about the spin axis) as the pin position">Use its centre as the pin</button></div>` : ''}
+      ${sel ? `<div class="g-act"><span class="lab">Selected:</span> <b>${esc(sel.name)}</b> <button data-g="pincg" title="Use the selected part's CG (about the spin axis) as the pin position">Use its centre as the pin</button>${rf && roleOf(sel) !== 'shaft' ? '<button data-g="shaft" title="The Drive pin body belongs with the Driveshaft">Give it the Driveshaft role</button>' : ''}</div>` : ''}
       <div class="hint" id="gpinmsg">${esc($('#pinmsg').textContent)}</div>` };
     }
-    if (n === 3) {
+    if (n === 'axis') {
       const pre = c.PRESET[st.axis.src], m = g.axisMode && !pre ? g.axisMode : pre ? 'preset' : null, picking = st.pick?.mode;
       const origin = st.axis.p.every(v => v === 0), sug = pre && st.axis.src === 'Z' && origin;
       const opt = (k, t, d, extra = '') => `<button class="g-opt${m === k || picking === k ? ' on' : ''}" data-g="ax" data-m="${k}" role="radio" aria-checked="${m === k}"><span class="rd"></span><span><span class="t">${t}</span>${extra}<span class="d">${d}</span></span></button>`;
@@ -194,7 +241,7 @@ export function createUI(c) {
       ${opt('pts', 'Two points', picking === 'pts' ? 'picking — click two points on the model' : m === 'pts' ? `set: through ${vec(st.axis.p)}, û ${vec(st.axis.d)}` : 'click two points on the model')}</div>
       <div class="hint" id="gaxmsg">${esc($('#axmsg').textContent)}</div>`, extraFoot: '<button class="lnk" data-g="axtype">Type the numbers…</button>' };
     }
-    if (n === 4) return { q: 'Which part must the counterweight stay inside?', sub: 'The new counterweight is kept within this part’s volume. The rotor is left out of it.', ok: r.boundary >= 0, body: `
+    if (n === 'boundary') return { q: 'Which part must the counterweight stay inside?', sub: 'The new counterweight is kept within this part’s volume. The rotor is left out of it.', ok: r.boundary >= 0, body: `
       <div class="g-slot"><span class="lab">Boundary (one)</span>${r.boundary >= 0 ? chipX('bnd', `${nm(r.boundary)} · region`, r.boundary) : '<span class="chip empty">none yet</span>'}</div>
       <div class="g-act"><span class="lab">Selected:</span> <b>${sel ? esc(sel.name) : '—'}</b> <button data-g="bnd" class="primary" ${s1 < 0 || r.hubs.includes(s1) ? 'disabled' : ''}>Set as boundary</button></div>
       ${s1 >= 0 && r.hubs.includes(s1) ? '<p class="g-warn">The rotor cannot be its own boundary.</p>' : ''}${r.boundary < 0 ? '<p class="g-warn">Pick the boundary to continue.</p>' : ''}` };
@@ -209,19 +256,19 @@ export function createUI(c) {
   }
   function render() {
     if (!g.active) return;
-    const n = g.step, h = stepHtml();
-    const bars = STEPS.map((t, i) => `<div class="g-step ${i + 1 < n ? 'done' : i + 1 === n ? 'cur' : ''}"><div class="bar"></div>${i + 1 < n ? '✓ ' + t : `${i + 1} · ${t}`}</div>`).join('');
-    const next = n < 5 ? `<button class="primary lg" data-g="next" id="gnext" ${h.ok ? '' : 'disabled'}>${NEXT[n]}</button>` : `<button class="primary lg" data-g="gen" id="ggen" ${h.ok ? '' : 'disabled'}>Generate counterweight</button>`;
-    const html = `<div class="g-top"><span>Guided setup · step ${n} of 5</span><button class="skip" data-g="skip" id="gskip">Skip guide — use all controls ✕</button></div>
-      <div class="g-steps" aria-hidden="true">${bars}</div><h3 class="g-q" tabindex="-1">${h.q}</h3><p class="g-sub">${h.sub}</p>${h.body}
-      <div class="g-foot">${n > 1 ? '<button data-g="back" id="gback">← Back</button>' : ''}<span class="grow"></span>${h.extraFoot || ''}${next}</div>`;
+    const n = g.step, h = stepHtml(), F = flow(), STEPS = F.steps, NEXT = F.next, total = STEPS.length, mode = n === 0;
+    const bars = mode ? '' : STEPS.map((t, i) => `<div class="g-step ${i + 1 < n ? 'done' : i + 1 === n ? 'cur' : ''}"><div class="bar"></div>${i + 1 < n ? '✓ ' + t : `${i + 1} · ${t}`}</div>`).join('');
+    const next = mode ? '' : n < total ? `<button class="primary lg" data-g="next" id="gnext" ${h.ok ? '' : 'disabled'}>${NEXT[n]}</button>` : h.last ? `<button class="primary lg" data-g="rotorbal" id="gnext" ${h.ok ? '' : 'disabled'}>Open Rotor balance →</button>` : `<button class="primary lg" data-g="gen" id="ggen" ${h.ok ? '' : 'disabled'}>Generate counterweight</button>`;
+    const html = `<div class="g-top"><span>${mode ? 'Guided setup · choose a path' : `${g.mode === 'rotor' ? 'Rotor balance guide' : 'Counterweight guide'} · step ${n} of ${total}`}</span><button class="skip" data-g="skip" id="gskip">Skip guide — use all controls ✕</button></div>
+      <div class="g-steps n${total}" aria-hidden="true">${bars}</div><h3 class="g-q" tabindex="-1">${h.q}</h3><p class="g-sub">${h.sub}</p>${h.body}
+      <div class="g-foot">${n >= 1 ? `<button data-g="back" id="gback">${n === 1 ? '← Choose path' : '← Back'}</button>` : ''}<span class="grow"></span>${h.extraFoot || ''}${next}</div>`;
     if (html !== g.last) { const f = document.activeElement?.closest?.('#guide') ? document.activeElement.dataset.g || document.activeElement.id : null; $('#guide').innerHTML = html; g.last = html; if (f) ($('#guide').querySelector(`[data-g="${f}"]`) || $('#' + f))?.focus?.(); }
     if (h.vals) for (const [id, v] of Object.entries(h.vals)) { const e = $('#' + id); if (e && e.value !== v) e.value = v; }
     renderPill();
   }
   function renderPill() {
     let el = $('#guidepill'); if (!el) { el = document.createElement('div'); el.id = 'guidepill'; el.className = 'pill'; el.hidden = true; $('#view').append(el); }
-    const pk = st.pick?.mode, t = !g.active ? '' : pk === 'pin' ? 'Click the pin’s round surface' : pk ? 'Pick in the 3-D view (Esc cancels)' : ['', 'Click a part here <b>or</b> in the list', 'Click the pin’s round surface <b>or</b> its row', 'The <b>blue arrow</b> is the spin axis', 'Click a part here <b>or</b> in the list', ''][g.step];
+    const pk = st.pick?.mode, t = !g.active ? '' : pk === 'pin' ? 'Click the pin’s round surface' : pk ? 'Pick in the 3-D view (Esc cancels)' : ({ rotor: 'Click a part here <b>or</b> in the list', rrotor: 'Click a part here <b>or</b> in the list', rswing: 'Click a part here <b>or</b> in the list', rspace: 'Click a body here <b>or</b> in the list', pin: g.mode === 'rotor' ? 'Click the pin’s round surface' : 'Click the pin’s round surface <b>or</b> its row', axis: 'The <b>blue arrow</b> is the spin axis', boundary: 'Click a part here <b>or</b> in the list' })[sid()] || '';
     el.innerHTML = t; el.hidden = !t;
   }
   return {

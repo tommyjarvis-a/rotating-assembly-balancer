@@ -3,12 +3,18 @@ import { MATERIALS, CUSTOM, validRho } from './materials.js';
 // 0.2.0-alpha.2 (H4): schema checks for everything a session file can put back into the app. Restored values are
 // type-checked, finite numbers in range, and strings from an allowlist or length-capped; anything else is dropped
 // (the current value or the default stays) and counted so the session card can say so.
-export const BODY_SRC = ['STEP', 'STEP (file)', 'default', 'user', 'added material'];
+export const BODY_SRC = ['STEP', 'STEP (file)', 'default', 'user', 'added material', 'known mass']; // 'known mass': 0.2.0-alpha.10
 export const TOOL_ROLES = ['counterweight', 'swinglink'];
 export const MAX_NAME = 80, MAX_PTS = 2000, MAX_ABS = 1e7;
 const fin = v => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_ABS;
 const MAT_IDS = new Set([...MATERIALS.map(m => m.id), CUSTOM]);
 // Parts-list group name (0.2.0-alpha.9): letters, digits, space and _ . - # ( ), 1–40 characters.
+// 0.2.0-alpha.10: a body display name (1–80 characters, no leading / trailing space, no control characters; always shown
+// escaped) and a known mass { value > 0, unit 'kg' | 'lb' }
+export const NAME_MAX = 80;
+export const validName = s => typeof s === 'string' && s.length >= 1 && s.length <= NAME_MAX && s.trim() === s && !/[\u0000-\u001f\u007f]/.test(s);
+export const MASS_UNITS = ['kg', 'lb'];
+export const cleanKnown = k => k && typeof k === 'object' && typeof k.value === 'number' && Number.isFinite(k.value) && k.value > 0 && k.value <= 1e6 && MASS_UNITS.includes(k.unit) ? { value: k.value, unit: k.unit } : null;
 export const GROUP_RE = /^[\p{L}\p{N} _.\-#()]{1,40}$/u;
 export const validGroup = g => typeof g === 'string' && GROUP_RE.test(g) && g.trim() === g;
 // one saved body entry → { rho?, src?, on?, role?, mat?, group? } with only valid fields, plus the number dropped
@@ -21,6 +27,9 @@ export function cleanBody(b) {
   if ('role' in b) { if (typeof b.role === 'string' && b.role.length <= 16) o.role = b.role; else bad++; }
   if ('mat' in b) { if (typeof b.mat === 'string' && MAT_IDS.has(b.mat)) o.mat = b.mat; else bad++; }
   if ('group' in b) { if (b.group === null || b.group === '') o.group = ''; else if (validGroup(b.group)) o.group = b.group; else bad++; } // 0.2.0-alpha.9
+  // 0.2.0-alpha.10: a renamed body is saved with its import name (orig, the identity) and its new name (the label)
+  if ('orig' in b) { if (validName(b.name)) o.name = b.name; else bad++; }
+  if ('known' in b && b.known != null) { const k = cleanKnown(b.known); if (k) o.known = k; else bad++; }
   return { o, bad };
 }
 // one saved tool → constructor fields for makeTool, or null (unknown kind / not an object)

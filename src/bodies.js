@@ -96,9 +96,13 @@ export function bodyBBox(b) {
   for (let i = 0; i < p.length; i++) { const k = i % 3; if (p[i] < lo[k]) lo[k] = p[i]; if (p[i] > hi[k]) hi[k] = p[i]; }
   return [...lo, ...hi];
 }
+// 0.2.0-alpha.10: a renamed body also records orig (its import name), which is what a reload matches on
 export function bodyRef(b, i) {
-  return { index: i, name: b.name, file: b.file || '', vol: bodyVol0(b), bbox: bodyBBox(b), sign: b.sign };
+  const r = { index: i, name: b.name, file: b.file || '', vol: bodyVol0(b), bbox: bodyBBox(b), sign: b.sign };
+  if (b.origName != null && b.origName !== b.name) r.orig = b.origName;
+  return r;
 }
+const idOf = b => b?.origName ?? b?.name;
 // 0.2.0-alpha.6: the fingerprint uses the IMPORT volume, so a fine hub re-mesh (vol replaced) does not change it
 export function bodyVol0(b) { const v = b.importVol || b.vol; return v?.m ?? v;
 }
@@ -114,7 +118,8 @@ export function inferredSign(entry) {
 export function asSaved(entry, i = 0) {
   if (entry == null) return { index: i };
   if (typeof entry === 'string') return { name: entry, index: i, sign: inferredSign(entry) };
-  return { index: entry.index ?? i, name: entry.name, file: entry.file, vol: entry.vol?.m ?? entry.vol, bbox: entry.bbox, sign: inferredSign(entry) };
+  const name = typeof entry.orig === 'string' ? entry.orig : entry.name; // 0.2.0-alpha.10: match a renamed body on its import name
+  return { index: entry.index ?? i, name, file: entry.file, vol: entry.vol?.m ?? entry.vol, bbox: entry.bbox, sign: inferredSign(typeof entry.orig === 'string' ? { ...entry, name } : entry) };
 }
 export function fingerprintMatch(saved, body) {
   if (saved?.sign != null && body.sign != null && saved.sign !== body.sign) return false;
@@ -134,14 +139,14 @@ const uniqueVal = (arr, v) => !!v && arr.filter(x => x === v).length === 1;
 // without a fingerprint fall back to a unique name.
 export function matchBodies(saved, current) {
   const recs = saved.map((e, i) => asSaved(e, i));
-  const curBase = current.map(b => baseName(b.name)), savBase = recs.map(s => baseName(s.name));
+  const curBase = current.map(b => baseName(idOf(b))), savBase = recs.map(s => baseName(s.name));
   const used = new Set(), map = Array(saved.length).fill(-1), reasons = [];
   const candidates = s => {
     const sameSign = i => s.sign == null || current[i].sign == null || current[i].sign === s.sign;
     let idx = current.map((_, i) => i).filter(i => !used.has(i) && sameSign(i));
     const bn = baseName(s.name);
     if (!bn) return idx;
-    const named = idx.filter(i => baseName(current[i].name) === bn);
+    const named = idx.filter(i => baseName(idOf(current[i])) === bn);
     if (uniqueVal(savBase, bn) && uniqueVal(curBase, bn)) return named;
     return named;
   };
@@ -213,6 +218,7 @@ export function restoreSession(session, current) {
       // 0.2.0-alpha.9: the row checkbox only shows / hides a body. In an older session an unticked body was left out
       // of the residuals (and of check mode); an unticked Part or Counterweight (existing) becomes Ignore so the numbers stay.
       if (session.bodyVisibility !== 'display' && o.on === false && ['', 'cw'].includes(o.role ?? current[ci].role ?? '')) { o.role = 'ignore'; legacy++; }
+      if (o.name && current.some((c, k) => k !== ci && c.name === o.name)) { delete o.name; rejected++; } // 0.2.0-alpha.10: names stay unique
       Object.assign(current[ci], o);
     }
   }

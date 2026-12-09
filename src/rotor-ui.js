@@ -82,7 +82,7 @@ export function createRotor(ctx) {
     }
     return { mom, notes };
   }
-  const missing = () => { const r = hi(), m = []; if (!r.hubs.length) m.push('Rotor'); if (!r.swing.length) m.push('Swinglink centre'); if (!r.orbit.length) m.push('Orbiting unit'); if (r.clrc < 0 && r.clra < 0 && r.clrb < 0) m.push('a clearance volume (Crescent space, CW space A, CW space B)'); return m; };
+  const missing = () => { const r = hi(), m = []; if (!r.hubs.length) m.push('Rotor'); if (!r.swing.length) m.push('Swinglink centre'); if (!r.orbit.length) m.push('Orbiting unit'); if (r.clrc < 0 && r.clra < 0 && r.clrb < 0) m.push('a clearance volume (Crescent space, Rotor CW space A, Rotor CW space B)'); return m; };
   function key() {
     const r = hi(), ids = k => list(k).map(i => [B()[i].name, B()[i].rho, B()[i].pos.length]);
     return JSON.stringify([st.axis.p, st.axis.d, ['hub', 'shaft', 'cw', 'swing', 'orbit'].map(ids), [r.clrc, r.clra, r.clrb].map(i => i >= 0 ? [B()[i].name, B()[i].pos.length] : null), st.rot.extras, st.rot.orbitPos, st.rot.orbitPos === 'pin' ? ctx.pinNow() : null, PIECES.map(([k]) => matOf(k)?.rho ?? null)]);
@@ -94,7 +94,7 @@ export function createRotor(ctx) {
     const mass = idx => idx.reduce((a, i) => a + B()[i].sign * B()[i].vol.m * B()[i].rho * KGM3, 0);
     $('#rotroles').innerHTML = `<table class="rot-roles"><tr><th>Rotating with the shaft</th><td>Rotor: ${names(r.hubs)}${r.hubs.length > 1 ? ` <small>(${r.hubs.length} bodies, one rotor, ${g3(mass(r.hubs))} g)</small>` : ''}<br>Driveshaft: ${names(r.shaft)}${r.cw.length ? `<br>Counterweight (existing): ${names(r.cw)}` : ''}</td></tr>
       <tr><th>On the drive pin</th><td>Swinglink centre: ${names(r.swing)}<br>Orbiting unit: ${names(r.orbit)}</td></tr>
-      <tr><th>Clearance volumes</th><td>Crescent space: ${one(r.clrc)} · CW space A: ${one(r.clra)} · CW space B: ${one(r.clrb)}</td></tr></table>`;
+      <tr><th>Clearance volumes</th><td>Crescent space: ${one(r.clrc)} · Rotor CW space A: ${one(r.clra)} · Rotor CW space B: ${one(r.clrb)}</td></tr></table>`;
     const miss = missing(); $('#rotmiss').innerHTML = miss.length ? `Set ${miss.map(esc).join(', ')} in the parts list (Role column) to generate.` : '';
     $('#rotorbit').value = st.rot.orbitPos;
     $('#rotextra tbody').innerHTML = st.rot.extras.map((x, i) => `<tr><td><input data-xn="${i}" value="${esc(x.name)}" maxlength="40" aria-label="Name of extra mass ${i + 1}"></td><td><input type="number" step="any" min="0" data-xm="${i}" value="${esc(x.mass)}" aria-label="Mass of ${esc(x.name)}, g"></td><td><select data-xw="${i}" aria-label="${esc(x.name)} rides with">${EXTRA_WITH.map(([k, l]) => `<option value="${k}" ${x.with === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td><button data-xdel="${i}" title="Remove" aria-label="Remove ${esc(x.name)}">✕</button></td></tr>`).join('') || '<tr><td colspan="4" class="hint">none — add parts that are not in the file (e.g. a bearing) as a mass</td></tr>';

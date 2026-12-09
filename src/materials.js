@@ -26,7 +26,7 @@ export function applyMaterial(b, id, rho = b.rho) {
 export const ADDED_DEFAULT = Object.freeze({ mode: 'hub', rho: null });
 export function addedMaterial(added, hub) {
   const a = added || ADDED_DEFAULT;
-  if (a.mode === 'hub') return hub ? { rho: hub.rho, name: `${materialName(hub.mat ?? materialId(hub.rho), hub.rho)} (hub)`, follows: true } : null;
+  if (a.mode === 'hub') return hub ? { rho: hub.rho, name: `${materialName(hub.mat ?? materialId(hub.rho), hub.rho)} (rotor)`, follows: true } : null;
   if (a.mode === CUSTOM) return validRho(a.rho) ? { rho: a.rho, name: materialName(CUSTOM, a.rho), follows: false } : null;
   const p = preset(a.mode); return p ? { rho: p.rho, name: p.name, follows: false } : null;
 }

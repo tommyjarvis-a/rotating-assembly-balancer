@@ -10,7 +10,7 @@
 //   rotor pair        A and B cancel the static U and the moment M of everything else (two planes, pairTargets)
 // Each piece is an annular sector (src/sector.js) inside its own clearance body, outside every role body. The crescent
 // is centred on the swinglink axis and starts at the central portion's outer radius, so it touches it. The two rotor
-// counterweights sit in their own clearance discs (CW space A / B) and are a matched pair (Steven, 2026-12-08 10:49 PM
+// counterweights sit in their own clearance discs (Rotor CW space A / B) and are a matched pair (Steven, 2026-12-08 10:49 PM
 // ET): the same inner and outer diameter and the same thickness; the solver chooses that common band and thickness,
 // each piece's axial position in its disc, and each piece's angular position and start / end angles (pairSectors).
 // The swinglink's small pivot is treated as locked (it turns with the shaft as one rigid body).

@@ -75,7 +75,7 @@ test('generator: tilted spin axis (frame transform) and a typed band', () => {
 test('generator: Cancel stops the run; impossible bands and empty targets are errors; a too-small region is reported', () => {
   const S = scene(), T = S.T.planes[0].U; let calls = 0;
   assert.throws(() => generate({ boundary: S.boundary, hub: S.hub, axis: Z, band: S.band.w, target: T, rho: STEEL, cell: 1, tol: 0.5, cancelled: () => ++calls > 3 }), e => e.cancelled === true);
-  assert.throws(() => generate({ boundary: S.boundary, hub: S.hub, axis: Z, band: [14, 18], target: T, rho: STEEL, cell: 1, tol: 0.5 }), /touches the hub/);
+  assert.throws(() => generate({ boundary: S.boundary, hub: S.hub, axis: Z, band: [14, 18], target: T, rho: STEEL, cell: 1, tol: 0.5 }), /touches the rotor/);
   assert.throws(() => generate({ boundary: S.boundary, hub: S.hub, axis: Z, band: [30, 40], target: T, rho: STEEL, cell: 1, tol: 0.5 }), /does not overlap/);
   assert.throws(() => generate({ boundary: S.boundary, hub: S.hub, axis: Z, band: S.band.w, target: [0, 0], rho: STEEL, cell: 1, tol: 0.5 }), /zero/);
   const small = cylMesh([0, 0, 0], [0, 0, 1], 31.5, 40, 96);

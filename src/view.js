@@ -20,7 +20,8 @@ export function createView(el) {
   scene.add(new HemisphereLight(0xffffff, 0x8899aa, 2.2)); const sun = new DirectionalLight(0xffffff, 1.6); sun.position.set(1, -1, 2); scene.add(sun);
   const bodies = new Group(), tools = new Group(), marks = new Group(), picks = new Group(), cgGrp = new Group(), originGrp = new Group(), cgLine = new Group();
   const pinGrp = new Group(), outGrp = new Group(), bandGrp = new Group(), rotGrp = new Group(), voxGrp = new Group(), gridGrp = new Group();
-  const overlay = new Scene(); scene.add(bodies, tools, marks, picks, pinGrp, outGrp, bandGrp, rotGrp, voxGrp, gridGrp); overlay.add(cgGrp, originGrp, cgLine);
+  const snapGrp = new Group(), faceHi = new Group(), refGrp = new Group(); // 0.2.0-alpha.10: snap marker / hovered edge, hovered face, CG reference
+  const overlay = new Scene(); scene.add(bodies, tools, marks, picks, pinGrp, outGrp, bandGrp, rotGrp, voxGrp, gridGrp, faceHi); overlay.add(cgGrp, originGrp, cgLine, snapGrp, refGrp);
   const triad = makeTriad(), tcam = new OrthographicCamera(-1.45, 1.45, 1.45, -1.45, 0.1, 10);
   let mq;
   const resize = () => { // also on devicePixelRatio changes (browser zoom, moving to another screen) so both passes stay crisp
@@ -43,9 +44,14 @@ export function createView(el) {
     label.style.left = (v.x + 1) / 2 * r.width + 'px'; label.style.top = (1 - v.y) / 2 * r.height + 'px';
     label.hidden = hide || !on;
   };
+  const snapLabel = document.createElement('div'); snapLabel.id = 'snaptip'; snapLabel.hidden = true; el.appendChild(snapLabel);
+  const refLabel = document.createElement('div'); refLabel.id = 'refmark'; refLabel.hidden = true; refLabel.textContent = 'CG ref'; el.appendChild(refLabel);
+  let snapRoot = null, refRoot = null;
   const syncMarks = () => {
     originRoot.scale.setScalar(pxScale(originRoot.position));
     placeLabel(originLabel, originRoot.position);
+    if (snapRoot) { snapRoot.scale.setScalar(pxScale(snapRoot.position)); placeLabel(snapLabel, snapRoot.position); } else snapLabel.hidden = true;
+    if (refRoot) { refRoot.scale.setScalar(pxScale(refRoot.position)); placeLabel(refLabel, refRoot.position); } else refLabel.hidden = true;
     if (!cgRoot) { cgLabel.hidden = true; return; }
     cgRoot.scale.setScalar(pxScale(cgRoot.position));
     placeLabel(cgLabel, cgRoot.position);
@@ -64,12 +70,23 @@ export function createView(el) {
   const clear = g => { for (const c of [...g.children]) { g.remove(c); c.traverse(o => { o.geometry?.dispose(); for (const m of [].concat(o.material || [])) m.dispose?.(); }); c.userData.edges?.dispose(); } };
   // click (not drag) on the canvas → onClick(hit | null, event)
   const ray = new Raycaster(); let down = null, onClick = () => { }, sel = new Set();
-  const pick = (x, y) => {
+  // 0.2.0-alpha.10: a ray that lands exactly on the seam between two separately meshed B-rep faces can slip through it;
+  // when nothing is hit, the pixels 1 px away are tried (so hovering right on an edge still finds the body)
+  const pick = (x, y) => pick1(x, y) || [[1, 0], [-1, 0], [0, 1], [0, -1]].reduce((h, [dx, dy]) => h || pick1(x + dx, y + dy), null);
+  const pick1 = (x, y) => {
     const r = ren.domElement.getBoundingClientRect(); ray.setFromCamera(new Vector2((x - r.left) / r.width * 2 - 1, -(y - r.top) / r.height * 2 + 1), cam);
     // 0.2.0: the see-through Boundary ghost does not block picks on the bodies inside it
     const hits = ray.intersectObjects(bodies.children.filter(m => m.visible), false), h = hits.find(x => !GHOST.has(roles[bodies.children.indexOf(x.object)])) || hits[0];
-    return h ? { body: bodies.children.indexOf(h.object), tri: h.faceIndex, point: h.point.toArray() } : null;
+    // 0.2.0-alpha.10: off = the body's explode offset (model point = point − off); px = model units per screen pixel there
+    return h ? { body: bodies.children.indexOf(h.object), tri: h.faceIndex, point: h.point.toArray(), off: h.object.position.toArray(), px: pxScale(h.point) } : null;
   };
+  // 0.2.0-alpha.10: hover callback (point / face picking shows what a click would select); one pick per animation frame
+  let onHover = null, hoverAt = null, hoverRaf = 0;
+  ren.domElement.addEventListener('pointermove', e => {
+    if (!onHover || (e.buttons & 1)) return; hoverAt = e;
+    if (!hoverRaf) hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; const ev = hoverAt; if (onHover && ev) onHover(pick(ev.clientX, ev.clientY), ev); });
+  });
+  ren.domElement.addEventListener('pointerleave', () => { if (onHover) onHover(null, null); });
   ren.domElement.addEventListener('pointerdown', e => { down = e.button === 0 ? [e.clientX, e.clientY] : null; });
   ren.domElement.addEventListener('pointerup', e => {
     if (!down || e.button !== 0) return; const moved = Math.hypot(e.clientX - down[0], e.clientY - down[1]); down = null;
@@ -308,6 +325,49 @@ export function createView(el) {
       return { pass: 'overlay', count: mats.length, mats };
     },
     onClick(f) { onClick = f; },
+    // ---- 0.2.0-alpha.10: hover highlight while picking ----
+    onHover(f) { onHover = f || null; if (!f) { hoverAt = null; } },
+    // mark: { p: world point, kind: 'end' | 'arc' | 'mid' | 'surface', line: world polyline (flat xyz) | null, text } | null
+    setSnapMark(mark) {
+      clear(snapGrp); snapRoot = null; snapLabel.hidden = true; if (!mark) return;
+      const col = { end: 0xff7a00, arc: 0x00a0c8, mid: 0x2aa84a, surface: 0x7a2bd6 }[mark.kind] ?? 0x7a2bd6, mat = () => new MeshBasicMaterial({ color: col, depthTest: false, depthWrite: false, transparent: true });
+      if (mark.line?.length >= 6) {
+        const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(Float32Array.from(mark.line), 3));
+        const ln = new Line(g, new LineBasicMaterial({ color: col, depthTest: false, transparent: true })); ln.renderOrder = 30; ln.name = 'snap-edge'; snapGrp.add(ln);
+        // WebGL draws lines 1 px wide: the edge is also drawn as thin rods (about 3 px across at the mark)
+        const L = mark.line, r = 1.5 * pxScale(new Vector3(...mark.p)), up = new Vector3(0, 1, 0), rm = mat();
+        for (let i = 0; i + 5 < L.length && i < 3 * 600; i += 3) {
+          const a = new Vector3(L[i], L[i + 1], L[i + 2]), b = new Vector3(L[i + 3], L[i + 4], L[i + 5]), len = a.distanceTo(b); if (!(len > 0)) continue;
+          const c = new Mesh(new CylinderGeometry(r, r, len, 6, 1, true), rm); c.quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize()); c.position.copy(a).add(b).multiplyScalar(0.5); c.renderOrder = 30; snapGrp.add(c);
+        }
+      }
+      const root = new Group(), halo = new Mesh(mark.kind === 'end' ? new BoxGeometry(13, 13, 13) : new SphereGeometry(7.5, 16, 12), new MeshBasicMaterial({ color: 0xffffff, depthTest: false, depthWrite: false, transparent: true, opacity: 0.9 }));
+      const dot = new Mesh(mark.kind === 'end' ? new BoxGeometry(9, 9, 9) : mark.kind === 'mid' ? new ConeGeometry(6, 9, 3) : new SphereGeometry(5, 16, 12), mat());
+      halo.renderOrder = 31; dot.renderOrder = 32; root.add(halo, dot); root.position.set(...mark.p); root.name = 'snap-mark'; snapGrp.add(root); snapRoot = root;
+      snapLabel.textContent = mark.text || ''; snapLabel.className = 'snap-' + mark.kind; syncMarks();
+    },
+    // hovered B-rep face (face picks): triangles `tris` of body i drawn in a translucent highlight
+    setFaceHighlight(i, tris) {
+      clear(faceHi); const m = bodies.children[i]; if (!m || !tris?.length) return;
+      const src = m.geometry.attributes.position.array, ix = m.geometry.index?.array, P = new Float32Array(tris.length * 9);
+      tris.forEach((t, n) => { for (let k = 0; k < 3; k++) { const v = ix ? ix[3 * t + k] : 3 * t + k; for (let c = 0; c < 3; c++) P[9 * n + 3 * k + c] = src[3 * v + c]; } });
+      const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(P, 3));
+      const hm = new Mesh(g, new MeshBasicMaterial({ color: 0xff7a00, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      hm.position.copy(m.position); hm.renderOrder = 6; hm.name = 'face-hover'; faceHi.add(hm);
+    },
+    snapState: () => ({ mark: !!snapRoot, kind: snapLabel.className.replace('snap-', ''), text: snapLabel.textContent, edge: !!snapGrp.getObjectByName('snap-edge'), face: faceHi.children.length > 0, p: snapRoot ? snapRoot.position.toArray() : null }),
+    setCgRef(p) {
+      clear(refGrp); refRoot = null; refLabel.hidden = true; if (!p) return;
+      const g = new Group(), mat = new MeshBasicMaterial({ color: 0xc0168c, depthTest: false, depthWrite: false, transparent: true }), up = new Vector3(0, 1, 0);
+      for (const d of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) { const m = new Mesh(new CylinderGeometry(1.2, 1.2, 22, 6), mat); m.quaternion.setFromUnitVectors(up, new Vector3(...d)); m.renderOrder = 23; g.add(m); }
+      const b = new Mesh(new BoxGeometry(6, 6, 6), mat); b.renderOrder = 24; g.add(b); g.position.set(...p); g.name = 'cg-ref'; refGrp.add(g); refRoot = g; syncMarks();
+    },
+    hasCgRef: () => !!refRoot,
+    // frame one body (same viewing direction); used by the screenshots / tests
+    fitBody(i) {
+      const m = bodies.children[i]; if (!m) return; const bb = new Box3().setFromObject(m), c = bb.getCenter(new Vector3()), d = bb.getSize(new Vector3()).length() || 1;
+      const dir = cam.position.clone().sub(ctl.target).normalize(); ctl.target.copy(c); cam.position.copy(c).add(dir.multiplyScalar(d * 2.4)); if (cam === ocam) { ocam.zoom = 1; orthoFrustum(); } cam.lookAt(c); ctl.update();
+    },
     // for tests (L15): stop / restart the render loop so a Long Tasks measurement sees the app's own main-thread work
     // and not software-GL frames (headless Chromium draws one frame in ~50 ms on SwiftShader)
     renderLoop(on) { ren.setAnimationLoop(on ? frame : null); },

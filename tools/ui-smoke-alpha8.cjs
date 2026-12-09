@@ -23,7 +23,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
     const gq = () => p.evaluate(() => document.querySelector('#guide .g-q')?.textContent || '');
     try {
       await p.goto(url);
-      check('version 0.2.0-alpha.9 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.9');
+      check('version 0.2.0-alpha.10 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.10');
       check('no Start Balance before import', !(await vis('#startbal')));
       await p.setInputFiles('#file', FIX);
       await p.waitForFunction(() => /bodies ·/.test(document.querySelector('#status').textContent), null, { timeout: 60000 });
@@ -48,8 +48,9 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       check('drop zone hidden after import', !(await vis('#drop')));
       // ---- compact list ----
       const geo = await p.evaluate(() => { const r = document.querySelector('#bodies tbody tr'), rm = r.querySelector('.rmw'), [a, m] = rm.querySelectorAll('select'); return { h: r.getBoundingClientRect().height, dy: Math.abs(a.getBoundingClientRect().top - m.getBoundingClientRect().top), dx: m.getBoundingClientRect().left - a.getBoundingClientRect().right, cols: document.querySelectorAll('#bodies thead th').length }; });
-      check('rows about 18 px (≤ 22)', geo.h <= 22 && geo.h >= 14, JSON.stringify(geo));
-      check('role and material side by side', geo.dy < 3 && geo.dx >= 0, JSON.stringify(geo));
+      // alpha.10: Role is stacked above Material (full role labels), so a row is two lines (about 38 px) instead of one (18 px)
+      check('rows compact (≤ 42 px: Role above Material, alpha.10)', geo.h <= 42 && geo.h >= 14, JSON.stringify(geo));
+      check('role above material, both full width (alpha.10; was side by side)', geo.dy >= 10 && geo.dy < 24, JSON.stringify(geo));
       check('row details line not printed in the row', await p.evaluate(() => [...document.querySelectorAll('#bodies .src')].every(e => getComputedStyle(e).display === 'none')));
       const file = await names();
       await p.click('#bodies th[data-sort="name"]');
@@ -97,7 +98,9 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       check('Esc closes the popup too', !(await vis('#reqmodal')) && !(await vis('#guide')));
       // ---- guide ----
       await p.click('#startbal'); await p.click('#reqgo'); await p.waitForTimeout(50);
-      check('Continue starts the guide at step 1', await vis('#guide') && await gstep() === 1 && /rotor and the counterweights/.test(await gq()) && !(await vis('#startbal')));
+      check('Continue opens the guide on the choice of path (alpha.10)', await vis('#guide') && /Rotor balance/.test(await p.textContent('#gpath-rotor')) && /Single counterweight/.test(await p.textContent('#gpath-single')) && !(await vis('#startbal')));
+      await p.click('#gpath-single'); await p.waitForTimeout(50);
+      check('the single-counterweight path starts the guide at step 1', await vis('#guide') && await gstep() === 1 && /rotor and the counterweights/.test(await gq()) && !(await vis('#startbal')));
       check('step 1: Skip guide link', /Skip guide — use all controls/.test(await p.textContent('#gskip')));
       check('step 1: Next disabled until a rotor is chosen', await p.isDisabled('#gnext'));
       await pick('hub'); await p.click('[data-g="rotor"]');
@@ -134,7 +137,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       const sk = [];
       for (let s = 1; s <= 5; s++) {
         await p.evaluate(() => document.querySelectorAll('details.fold').forEach(d => { d.open = false; }));
-        await p.click('#startbal'); await p.click('#reqgo');
+        await p.click('#startbal'); await p.click('#reqgo'); await p.click('#gpath-single');
         for (let k = 1; k < s; k++) await p.click('#gnext');
         const at = await gstep(); await p.click('#gskip');
         sk.push(at === s && !(await vis('#guide')) && (await p.textContent('#startbal')).trim() === 'Start Balance' && await p.evaluate(() => ['balancefold', 'generatefold', 'advanced'].every(id => document.getElementById(id).open)));

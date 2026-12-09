@@ -26,12 +26,12 @@ const url = process.argv[2] || 'http://localhost:8765/', FX = path.join(__dirnam
     const hjobShown = () => p.evaluate(() => !document.querySelector('#hjob').hidden);
     try {
       await p.goto(url);
-      check('version 0.2.0-alpha.9 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.9');
+      check('version 0.2.0-alpha.10 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.10');
       check('Hub mesh select: Fine (default) and Fast (coarse)', await p.inputValue('#hubmesh') === 'fine' && (await p.locator('#hubmesh option').allTextContents()).join('|') === 'Fine (default, slower)|Fast (coarse)');
       let t0 = Date.now(); await load(CUSTOM ? process.env.STP : FX); const tImp = (Date.now() - t0) / 1000;
       if (CUSTOM) {
         t0 = Date.now(); await role(+process.env.HUB - 1, 'hub'); await p.waitForTimeout(300);
-        check('re-mesh job shown with progress', await hjobShown() && /Hub fine mesh|fine re-mesh/.test(await p.textContent('#hjobmsg')), await p.textContent('#hjobmsg'));
+        check('re-mesh job shown with progress', await hjobShown() && /Rotor fine mesh|fine re-mesh/.test(await p.textContent('#hjobmsg')), await p.textContent('#hjobmsg'));
         await waitFine(); const h = await hub(), tRe = (Date.now() - t0) / 1000;
         check('hub re-meshed finely', h.isFine && !h.state, JSON.stringify(h.mesh) + ' ' + h.state);
         res.push(`   import ${tImp.toFixed(1)} s, fine hub re-mesh ${tRe.toFixed(1)} s (worker ${(h.ms / 1000).toFixed(1)} s), ${h.mesh.tris} triangles, deflection ${h.mesh.deflection} mm · ${await p.textContent('#hubmeshmsg')}`);
@@ -53,13 +53,13 @@ const url = process.argv[2] || 'http://localhost:8765/', FX = path.join(__dirnam
         await p.selectOption('#hubmesh', 'fast');
         const [dl] = await Promise.all([p.waitForEvent('download'), p.click('[data-exp="json"]')]);
         const sess = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-        check('session saves hubMesh', sess.balance.hubMesh === 'fast' && sess.version === '0.2.0-alpha.9', sess.balance.hubMesh);
+        check('session saves hubMesh', sess.balance.hubMesh === 'fast' && sess.version === '0.2.0-alpha.10', sess.balance.hubMesh);
         await p.selectOption('#hubmesh', 'fine'); const f1 = path.join(tmp, 's1.json'); fs.writeFileSync(f1, JSON.stringify(sess));
         await p.setInputFiles('#file', f1); await p.waitForTimeout(500);
         check('session restore applies Fast', await p.inputValue('#hubmesh') === 'fast' && (await hub()).isImport);
         const f2 = path.join(tmp, 's2.json'); fs.writeFileSync(f2, JSON.stringify({ ...sess, balance: { ...sess.balance, hubMesh: '<img src=x onerror=window.__xss=1>' } }));
         await p.setInputFiles('#file', f2); await p.waitForTimeout(500);
-        check('invalid hubMesh rejected (schema): Fine used, warning shown as text', await p.inputValue('#hubmesh') === 'fine' && /invalid hub mesh setting ignored/.test(await p.textContent('#cards')) && !(await p.evaluate(() => window.__xss)) && (await hub()).isFine);
+        check('invalid hubMesh rejected (schema): Fine used, warning shown as text', await p.inputValue('#hubmesh') === 'fine' && /invalid rotor mesh setting ignored/.test(await p.textContent('#cards')) && !(await p.evaluate(() => window.__xss)) && (await hub()).isFine);
         // ---- Generate waits for a running re-mesh ----
         await role('hub', ''); await role('boundary', 'boundary'); await role('scroll', 'ignore'); await role('pin', 'ignore');
         await commit('#pine', 6); await commit('#pinang', 90); await p.selectOption('#load', 'b' + await idx('scroll'));

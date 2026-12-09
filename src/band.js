@@ -17,10 +17,10 @@ export function autoBand(pos, axis, fr, pinAng = null, halfDeg = AUTO_DEG) {
     if (pinAng != null) { const a = Math.atan2(v, u) * 180 / Math.PI, d = Math.abs(((a - pinAng) % 360 + 540) % 360 - 180); if (d > halfDeg || Math.hypot(u, v) < 1e-9) continue; }
     if (w < lo) lo = w; if (w > hi) hi = w; n++;
   }
-  if (!(ahi > alo)) return { error: 'the hub has no axial extent' };
-  if (pinAng == null) return { w: [alo, ahi], how: 'hub full axial extent (no drive pin set)' };
-  if (!n || !(hi > lo)) return { w: [alo, ahi], how: `hub full axial extent (no hub geometry within ±${halfDeg}° of the pin)` };
-  return { w: [lo, hi], how: `hub axial extent within ±${halfDeg}° of the drive pin` };
+  if (!(ahi > alo)) return { error: 'the rotor has no axial extent' };
+  if (pinAng == null) return { w: [alo, ahi], how: 'rotor full axial extent (no drive pin set)' };
+  if (!n || !(hi > lo)) return { w: [alo, ahi], how: `rotor full axial extent (no rotor geometry within ±${halfDeg}° of the pin)` };
+  return { w: [lo, hi], how: `rotor axial extent within ±${halfDeg}° of the drive pin` };
 }
 export function faceBand(face, axis, thick) {
   if (!face || !Array.isArray(face.p) || !Array.isArray(face.d)) return { error: 'pick a planar face first' };

@@ -21,7 +21,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
     const resid = () => p.evaluate(() => [document.querySelector('#sumU').textContent, document.querySelector('#sumC').textContent].join('|'));
     try {
       await p.goto(url);
-      check('version 0.2.0-alpha.9 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.9');
+      check('version 0.2.0-alpha.10 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.10');
       check('viewer toolbar present (Display, View, Fit, Reset, More)', /Display.*View.*Fit.*Reset.*More/s.test(await p.textContent('#viewbar')));
       await p.setInputFiles('#file', FIX);
       await p.waitForFunction(() => /bodies ·/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
@@ -30,7 +30,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       check('fixture imported (17 bodies)', n0 === 17, String(n0));
       // ---- roles: Rotor label, several rotor bodies ----
       const opts = await p.locator(`select[data-role="0"] option`).allTextContents();
-      check('role list says Rotor (not Hub) and has the rotor use-case roles', opts.includes('Rotor') && !opts.includes('Hub') && ['Driveshaft', 'Swinglink centre', 'Orbiting unit', 'Crescent space', 'CW space A', 'CW space B'].every(o => opts.includes(o)), opts.join('|'));
+      check('role list says Rotor (not Hub) and has the rotor use-case roles', opts.includes('Rotor') && !opts.includes('Hub') && ['Driveshaft', 'Swinglink centre', 'Orbiting unit', 'Crescent space', 'Rotor CW space A', 'Rotor CW space B'].every(o => opts.includes(o)), opts.join('|'));
       // ---- grouping: select the rotor parts, group them, give the group the Rotor role ----
       const rotorParts = ['Rotor core', 'Magnet 1', 'Magnet 2', 'Magnet 3', 'Magnet 4', 'Rivet 1', 'Rivet 2', 'Rivet 3', 'Rivet 4'];
       await p.click(`#bodies tr[data-row="${await idx(rotorParts[0])}"] .n`);
@@ -143,7 +143,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       // ---- session round trip ----
       const [sd] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => document.querySelector('[data-exp="json"]').click())]);
       const sess = JSON.parse(fs.readFileSync(await sd.path(), 'utf8'));
-      check('session: version, display-only visibility, groups, rotor settings', sess.version === '0.2.0-alpha.9' && sess.bodyVisibility === 'display' && sess.bodies.filter(x => x.group === 'Rotor parts').length === 9 && sess.rotor?.orbitPos === 'model');
+      check('session: version, display-only visibility, groups, rotor settings', sess.version === '0.2.0-alpha.10' && sess.bodyVisibility === 'display' && sess.bodies.filter(x => x.group === 'Rotor parts').length === 9 && sess.rotor?.orbitPos === 'model');
       const keep = sess.bodies.filter((x, i) => i > 0 && x.group === 'Rotor parts').length; sess.bodies[0].group = '<img src=x onerror=alert(1)>'; sess.rotor.extras = [{ name: 'Bearing', mass: 12, with: 'orbit' }, { name: '<b>x</b>', mass: 1, with: 'orbit' }];
       const sp = path.join(require('os').tmpdir(), 'rab-a9-session.json'); fs.writeFileSync(sp, JSON.stringify(sess));
       await p.evaluate(() => rab.st.bodies.forEach(b => { b.group = ''; })); await p.setInputFiles('#file', sp); await p.waitForTimeout(800);

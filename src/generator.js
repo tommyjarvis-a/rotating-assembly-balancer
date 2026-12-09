@@ -48,7 +48,7 @@ export function generate({ boundary, hub, axis, band, target, rho, cell, tol, ma
   const U0 = unc > 0 ? unc : 0, tolIn = tol, goal = tol - U0 > GEN.minTolFrac * Tm ? 'pass' : 'minimal';
   tol = goal === 'pass' ? tol - U0 : GEN.minTolFrac * Tm;
   const fr = frame(axis.p, axis.d), B = toFrame(boundary.pos, fr), H = toFrame(hub.pos, fr);
-  progress('Indexing boundary and hub', 0.02);
+  progress('Indexing boundary and rotor', 0.02);
   const IB = buildIndex(B, boundary.idx), IH = buildIndex(H, hub.idx);
   const bSign = Math.sign(meshMoments(B, boundary.idx).m) || 1;
   const w0 = Math.max(band[0], IB.lo[2]), w1 = Math.min(band[1], IB.hi[2]);
@@ -76,9 +76,9 @@ export function generate({ boundary, hub, axis, band, target, rho, cell, tol, ma
   const qu = n => mc * U(n % NU), qv = n => mc * Vv(((n / NU) | 0) % NV), proj = n => U(n % NU) * that[0] + Vv(((n / NU) | 0) % NV) * that[1];
   let nAllowed = 0, best = -1, bestV = -1 / 0; const touchesHub = new Uint8Array(N);
   for (let n = 0; n < N; n++) if (allowed(n)) { nAllowed++; if (nb6(n).some(m => flag[m] & 2)) { touchesHub[n] = 1; const p = proj(n); if (p > bestV) { bestV = p; best = n; } } }
-  if (!nAllowed) throw new Error('no allowed cells: the boundary minus the hub inside the band is empty at this cell size');
-  if (best < 0) throw new Error('no allowed cell touches the hub inside the band (the band or the boundary does not reach the hub)');
-  if (!(bestV > 0)) notes.push('no hub-adjacent cell lies on the counter side; the piece has to bridge round the hub');
+  if (!nAllowed) throw new Error('no allowed cells: the boundary minus the rotor inside the band is empty at this cell size');
+  if (best < 0) throw new Error('no allowed cell touches the rotor inside the band (the band or the boundary does not reach the rotor)');
+  if (!(bestV > 0)) notes.push('no rotor-adjacent cell lies on the counter side; the piece has to bridge round the rotor');
   // ---- grow ----
   progress('Selecting cells', 0.3);
   const sel = new Uint8Array(N), nbSel = new Uint8Array(N), frontier = new Set(), selList = new Set();

@@ -71,7 +71,7 @@ test('session: hub mesh setting Fine by default, round-trips and is schema-check
   assert.equal(BALANCE_DEFAULT().hubMesh, 'fine');
   const bal = { ...BALANCE_DEFAULT(), hubMesh: 'fast' }, j = JSON.parse(JSON.stringify(exportBalance(bal, [])));
   assert.equal(j.hubMesh, 'fast'); assert.equal(restoreBalance(j, []).bal.hubMesh, 'fast');
-  const bad = restoreBalance({ ...j, hubMesh: '<img onerror=x>' }, []); assert.equal(bad.bal.hubMesh, 'fine'); assert.ok(bad.notes.some(n => /hub mesh/.test(n)));
+  const bad = restoreBalance({ ...j, hubMesh: '<img onerror=x>' }, []); assert.equal(bad.bal.hubMesh, 'fine'); assert.ok(bad.notes.some(n => /rotor mesh/.test(n)));
   const old = { ...j }; delete old.hubMesh; const o = restoreBalance(old, []); assert.equal(o.bal.hubMesh, 'fine'); assert.equal(o.notes.length, 0);
   assert.equal(exportBalance({ ...bal, hubMesh: 'weird' }, []).hubMesh, 'fine');
 });

@@ -39,6 +39,6 @@ export function unpackGenerated(j, max = GEN_SESSION_MAX) {
 // else 0.2 % of the needed correction (at least 0.05 g·mm).
 export function genDefaultTol(tol, rpm, M, Tmag) {
   if (tol?.kind === 'gmm' && tol.value > 0) return { tol: tol.value, how: 'check-mode tolerance' };
-  if (tol?.kind === 'G' && tol.value > 0 && rpm > 0 && M > 0) return { tol: permissibleU(tol.value, M, rpm), how: `G${tol.value} at ${rpm} rpm (hub mass)` };
+  if (tol?.kind === 'G' && tol.value > 0 && rpm > 0 && M > 0) return { tol: permissibleU(tol.value, M, rpm), how: `G${tol.value} at ${rpm} rpm (rotor mass)` };
   return { tol: Math.max(0.002 * Tmag, 0.05), how: '0.2 % of the needed correction' };
 }
