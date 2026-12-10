@@ -28,7 +28,7 @@ export async function rotorCheck({ file = path.join(ROOT, 'test/fixtures/rotor-u
   if (!cad) return res;
   const { loadOcc } = await import('./occ-node.mjs'), Cad = req('../src/cad/cad-core.js'), oc = await loadOcc();
   const text = latin1(bytes), table = solidTable(text), si = r.bodies.indexOf(B[roles.swing[0]]);
-  const ex = Cad.exportRotorStep(oc, { pieces: [['cres', 'Swinglink crescent'], ['a', 'Rotor counterweight A'], ['b', 'Rotor counterweight B']].map(([k, n]) => ({ key: k, name: n, mesh: pieceCadMesh(out.pieces[k].s, fr), holes: pieceCadHoles(out.pieces[k].s, fr) })),
+  const ex = Cad.exportRotorStep(oc, { pieces: [['cres', 'Swinglink counterweight'], ['a', 'Rotor counterweight A'], ['b', 'Rotor counterweight B']].map(([k, n]) => ({ key: k, name: n, mesh: pieceCadMesh(out.pieces[k].s, fr), holes: pieceCadHoles(out.pieces[k].s, fr) })),
     swing: { name: 'Swinglink (finished)', steps: [subsetStep(text, table, [table.solids[si].id])] }, joinTo: 'cres' });
   // leftover from the exported solids (OCC volume, centroid and xz/yz products; densities g/mm³ = rho·1e-6)
   const occMom = p => { const k = rho * 1e-6; return { m: k * p.vol, U: [k * p.vol * p.cg[0], k * p.vol * p.cg[1]], Mz: [k * p.xz, k * p.yz], Z: k * p.vol * p.cg[2] }; };

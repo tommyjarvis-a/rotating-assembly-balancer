@@ -3,6 +3,7 @@ import { Scene, PerspectiveCamera, OrthographicCamera, WebGLRenderer, Hemisphere
   Sprite, SpriteMaterial, CanvasTexture, OrbitControls, TrackballControls, EdgesGeometry, LineSegments, WireframeGeometry, GridHelper, InstancedMesh, BoxGeometry, Matrix4,
   GreaterDepth } from '../vendor/three/three.lite.min.js';
 import { loops } from './tools.js';
+import { ROLES } from './roles.js';
 // Thin Three.js layer: bodies (pickable, multi-select), correction tools, CoM marker, assembly-CG marker
 // and model-space origin (constant screen size). Origin, CG and the origin-to-CG line live in an overlay
 // scene rendered after a depth clear so they draw through the (transparent) bodies. Spin axis, imbalance
@@ -87,17 +88,58 @@ export function createView(el) {
     if (!hoverRaf) hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; const ev = hoverAt; if (onHover && ev) onHover(pick(ev.clientX, ev.clientY), ev); });
   });
   ren.domElement.addEventListener('pointerleave', () => { if (onHover) onHover(null, null); });
+  // 0.2.0-alpha.11: Rotate / Select mode. In Select a left drag draws a box and selects every visible body it touches
+  // (onBoxSelect(list, event)); the camera still pans (right button) and zooms (wheel). A click picks one body as before.
+  let mode = 'rotate', onBox = null; const boxEl = document.createElement('div'); boxEl.className = 'selbox'; boxEl.hidden = true; el.appendChild(boxEl);
+  // the left button is the box in Select (no rotate, and no Shift / Ctrl + drag pan either); right-drag pans, wheel zooms
+  const applyMode = () => {
+    const sel = mode === 'select'; if ('enableRotate' in ctl) ctl.enableRotate = !sel; if ('noRotate' in ctl) ctl.noRotate = sel;
+    if (ctl.mouseButtons) { ctl.userData ??= {}; if (!('left' in ctl.userData)) ctl.userData.left = ctl.mouseButtons.LEFT; ctl.mouseButtons.LEFT = sel ? -1 : ctl.userData.left; }
+    el.classList.toggle('selmode', sel); };
+  const boxRect = (a, e) => { const r = ren.domElement.getBoundingClientRect(); return { x0: Math.min(a[0], e.clientX) - r.left, y0: Math.min(a[1], e.clientY) - r.top, x1: Math.max(a[0], e.clientX) - r.left, y1: Math.max(a[1], e.clientY) - r.top }; };
   ren.domElement.addEventListener('pointerdown', e => { down = e.button === 0 ? [e.clientX, e.clientY] : null; });
-  ren.domElement.addEventListener('pointerup', e => {
-    if (!down || e.button !== 0) return; const moved = Math.hypot(e.clientX - down[0], e.clientY - down[1]); down = null;
-    if (moved <= CLICK_PX) onClick(pick(e.clientX, e.clientY), e);
+  ren.domElement.addEventListener('pointermove', e => {
+    if (!down || mode !== 'select' || !(e.buttons & 1) || Math.hypot(e.clientX - down[0], e.clientY - down[1]) <= CLICK_PX) return;
+    const b = boxRect(down, e); boxEl.hidden = false; boxEl.style.left = b.x0 + 'px'; boxEl.style.top = b.y0 + 'px'; boxEl.style.width = (b.x1 - b.x0) + 'px'; boxEl.style.height = (b.y1 - b.y0) + 'px';
   });
+  ren.domElement.addEventListener('pointerup', e => {
+    if (!down || e.button !== 0) return; const moved = Math.hypot(e.clientX - down[0], e.clientY - down[1]), a = down; down = null; boxEl.hidden = true;
+    if (moved <= CLICK_PX) return onClick(pick(e.clientX, e.clientY), e);
+    if (mode === 'select') { const b = boxRect(a, e); onBox?.(boxHits(b.x0, b.y0, b.x1, b.y1), e); }
+  });
+  // every visible body with a vertex inside the box or a triangle that crosses it (screen px, canvas-relative)
+  function boxHits(x0, y0, x1, y1) {
+    const W = el.clientWidth, H = el.clientHeight, out = []; cam.updateMatrixWorld(); const PV = new Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const segHit = (ax, ay, bx, by) => { // segment vs rectangle (Liang–Barsky)
+      let t0 = 0, t1 = 1; const dx = bx - ax, dy = by - ay;
+      for (const [p, q] of [[-dx, ax - x0], [dx, x1 - ax], [-dy, ay - y0], [dy, y1 - ay]]) { if (p === 0) { if (q < 0) return false; } else { const t = q / p; if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; } } }
+      return true; };
+    const inTri = (px, py, ax, ay, bx, by, cx, cy) => { const d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by), d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy), d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay); return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0)); };
+    bodies.children.forEach((m, i) => {
+      if (!m.visible) return; m.updateMatrixWorld(); const M = new Matrix4().multiplyMatrices(PV, m.matrixWorld).elements, P = m.geometry.attributes.position.array, n = P.length / 3;
+      const sx = new Float32Array(n), sy = new Float32Array(n), ok = new Uint8Array(n);
+      for (let k = 0; k < n; k++) {
+        const x = P[3 * k], y = P[3 * k + 1], z = P[3 * k + 2], w = M[3] * x + M[7] * y + M[11] * z + M[15]; if (w <= 1e-9) continue;
+        const X = (M[0] * x + M[4] * y + M[8] * z + M[12]) / w, Y = (M[1] * x + M[5] * y + M[9] * z + M[13]) / w, Z = (M[2] * x + M[6] * y + M[10] * z + M[14]) / w; if (Z < -1 || Z > 1) continue;
+        sx[k] = (X + 1) / 2 * W; sy[k] = (1 - Y) / 2 * H; ok[k] = 1;
+        if (sx[k] >= x0 && sx[k] <= x1 && sy[k] >= y0 && sy[k] <= y1) { out.push(i); return; }
+      }
+      const I = m.geometry.index.array;
+      for (let t = 0; t < I.length; t += 3) {
+        const a = I[t], b = I[t + 1], c = I[t + 2]; if (!ok[a] || !ok[b] || !ok[c]) continue;
+        if (Math.max(sx[a], sx[b], sx[c]) < x0 || Math.min(sx[a], sx[b], sx[c]) > x1 || Math.max(sy[a], sy[b], sy[c]) < y0 || Math.min(sy[a], sy[b], sy[c]) > y1) continue;
+        if (segHit(sx[a], sy[a], sx[b], sy[b]) || segHit(sx[b], sy[b], sx[c], sy[c]) || segHit(sx[c], sy[c], sx[a], sy[a]) || inTri(x0, y0, sx[a], sy[a], sx[b], sy[b], sx[c], sy[c])) { out.push(i); return; }
+      }
+    });
+    return out;
+  }
   // 0.2.0 roles: hub tinted blue-green, boundary a see-through ghost, existing counterweight orange, ignore faded
   let roles = [];
-  const ROLE_LOOK = { hub: { color: 0x3a8f8a, opacity: 0.9 }, boundary: { color: 0x7fa7d9, opacity: 0.16 }, cw: { color: 0xe8902a, opacity: 0.95 }, ignore: { color: 0xb8bec8, opacity: 0.35 }, gen: { color: 0xd6309a, opacity: 0.97 },
-    // 0.2.0-alpha.9 rotor use case: driveshaft, swinglink centre, orbiting unit; clearance volumes are see-through ghosts
-    shaft: { color: 0x6b7385, opacity: 0.9 }, swing: { color: 0x2b9a66, opacity: 0.9 }, orbit: { color: 0x8a5cd6, opacity: 0.85 }, clrc: { color: 0x9fd6b8, opacity: 0.14 }, clra: { color: 0xf0c890, opacity: 0.14 }, clrb: { color: 0xe6a8cf, opacity: 0.14 } };
-  const GHOST = new Set(['boundary', 'clrc', 'clra', 'clrb']); // gen: the generated counterweight (magenta)
+  // 0.2.0-alpha.11: each role has its own colour (src/roles.js), the same as the name-line tint in the parts list;
+  // clearance spaces stay see-through ghosts, Ignore stays faded; gen: an older generated piece (magenta)
+  const ROLE_LOOK = Object.fromEntries(ROLES.map(r => [r.id, { color: r.color, opacity: r.sec === 'space' ? 0.16 : r.id === 'ignore' ? 0.35 : r.id === 'orbit' ? 0.85 : 0.9 }]));
+  ROLE_LOOK.gen = { color: 0xd6309a, opacity: 0.97 };
+  const GHOST = new Set(['clrc', 'clra', 'clrb']); // gen: the generated counterweight (magenta)
   // 0.2.0-alpha.9 visualization options, as in the 3D PDF Extractor: display mode, background, floor grid, projection,
   // explode, orbit mode and line options (dimmed hidden edges, triangle-mesh overlay, flat shading). No PRC wires here.
   const opt = { display: 'shaded', background: 'default', grid: false, projection: 'perspective', explode: 0, orbit: 'turntable', lines: { hidden: false, mesh: false, flat: false } };
@@ -169,7 +211,7 @@ export function createView(el) {
     orbitMode = mode === 'free' ? 'free' : 'turntable'; opt.orbit = orbitMode;
     if (orbitMode === 'free') { ctl = new TrackballControls(cam, ren.domElement); ctl.rotateSpeed = 3; ctl.zoomSpeed = 1.2; ctl.panSpeed = 0.8; ctl.staticMoving = true; }
     else { cam.up.set(0, 0, 1); ctl = new OrbitControls(cam, ren.domElement); }
-    ctl.target.copy(t); ctl.update();
+    ctl.target.copy(t); ctl.update(); applyMode?.();
   }
   function setProjection(p) {
     const next = p === 'orthographic' ? ocam : pcam; if (next === cam) return; opt.projection = p === 'orthographic' ? 'orthographic' : 'perspective';
@@ -325,6 +367,10 @@ export function createView(el) {
       return { pass: 'overlay', count: mats.length, mats };
     },
     onClick(f) { onClick = f; },
+    onBoxSelect(f) { onBox = f; },
+    bodyLook: i => { const m = bodies.children[i]; return m ? { color: m.material.color.getHex(), opacity: m.material.opacity, visible: m.visible } : null; }, // test hook
+    setMode(m) { mode = m === 'select' ? 'select' : 'rotate'; applyMode(); }, mode: () => mode,
+    boxSelect: (x0, y0, x1, y1) => boxHits(x0, y0, x1, y1), // test hook (canvas px)
     // ---- 0.2.0-alpha.10: hover highlight while picking ----
     onHover(f) { onHover = f || null; if (!f) { hoverAt = null; } },
     // mark: { p: world point, kind: 'end' | 'arc' | 'mid' | 'surface', line: world polyline (flat xyz) | null, text } | null

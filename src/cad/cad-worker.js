@@ -27,7 +27,7 @@ self.onmessage = async ({ data: m }) => {
     const init = (await import(KERNEL_JS)).default;
     const oc = await new init({ wasmBinary: wasmBinary.buffer, locateFile: p => (p.endsWith('.wasm') ? KERNEL_WASM : p) });
     const stages = { piece: 0.6, swinglink: 0.8, fuse: 0.85, write: 0.9 };
-    const r = self.RabCad.exportRotorStep(oc, m, { post: e => post({ type: 'progress', stage: e.stage === 'piece' ? 'Rebuilding ' + e.name + ' as a solid' : e.stage === 'swinglink' ? 'Reading the swinglink central portion' : e.stage === 'fuse' ? 'Joining the crescent to the swinglink' : 'Writing STEP', frac: stages[e.stage] || 0.6 }) });
+    const r = self.RabCad.exportRotorStep(oc, m, { post: e => post({ type: 'progress', stage: e.stage === 'piece' ? 'Rebuilding ' + e.name + ' as a solid' : e.stage === 'swinglink' ? 'Reading the swinglink hub' : e.stage === 'fuse' ? 'Joining the swinglink counterweight to the swinglink hub' : 'Writing STEP', frac: stages[e.stage] || 0.6 }) });
     const buf = r.bytes.buffer.slice(r.bytes.byteOffset, r.bytes.byteOffset + r.bytes.byteLength);
     self.postMessage({ type: 'done', bytes: buf, counts: r.counts, faceTypes: r.faceTypes, bodies: r.bodies, readBack: r.readBack, notes: r.notes }, [buf]);
   } catch (e) { post({ type: 'error', message: String((e && e.message) || e) }); }

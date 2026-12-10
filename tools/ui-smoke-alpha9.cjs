@@ -1,10 +1,11 @@
 // 0.2.0-alpha.9 UI smoke: rotor use case. Rotor label (several bodies), parts-list groups (group / select / role /
-// visibility / ungroup), Hide all / Unhide all (display only: residuals unchanged), viewer toolbar (Display, Background,
+// visibility / ungroup), the master visibility checkbox (alpha.11; was Hide all / Unhide all — display only: residuals unchanged), viewer toolbar (Display, Background,
 // Floor grid, View presets, Projection, Fit, Reset, More: Explode, Orbit, Lines), Rotor balance (worker, Cancel, results
 // without angles, leftover static + couple, voxel-preview toggle), smooth STEP export (worker; solids, no faceted),
 // session round trip (groups, rotor settings) and the CSP. Fixture: test/fixtures/rotor-usecase.stp (made-up geometry).
 //   python3 -m http.server 8765 &   node tools/ui-smoke-alpha9.cjs [url]   Env: BROWSERS=chromium  HEADED=1  PLAYWRIGHT=/path/to/playwright  SHOTS=dir
 const pw = require(process.env.PLAYWRIGHT || 'playwright'), path = require('path'), fs = require('fs');
+const VER = require('../version.json').version; // 0.2.0-alpha.11: the version under test comes from version.json
 const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirname, '../test/fixtures/rotor-usecase.stp'), SHOTS = process.env.SHOTS || '';
 (async () => {
   let fail = 0;
@@ -21,7 +22,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
     const resid = () => p.evaluate(() => [document.querySelector('#sumU').textContent, document.querySelector('#sumC').textContent].join('|'));
     try {
       await p.goto(url);
-      check('version 0.2.0-alpha.10 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.10');
+      check('version (version.json, alpha.11: ' + VER + ') in the header', (await p.textContent('#ver')).trim() === VER);
       check('viewer toolbar present (Display, View, Fit, Reset, More)', /Display.*View.*Fit.*Reset.*More/s.test(await p.textContent('#viewbar')));
       await p.setInputFiles('#file', FIX);
       await p.waitForFunction(() => /bodies ·/.test(document.querySelector('#status').textContent), null, { timeout: 90000 });
@@ -30,7 +31,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       check('fixture imported (17 bodies)', n0 === 17, String(n0));
       // ---- roles: Rotor label, several rotor bodies ----
       const opts = await p.locator(`select[data-role="0"] option`).allTextContents();
-      check('role list says Rotor (not Hub) and has the rotor use-case roles', opts.includes('Rotor') && !opts.includes('Hub') && ['Driveshaft', 'Swinglink centre', 'Orbiting unit', 'Crescent space', 'Rotor CW space A', 'Rotor CW space B'].every(o => opts.includes(o)), opts.join('|'));
+      check('role list (alpha.11 labels) says Rotor group (not Hub) and has the rotor use-case roles', opts.includes('Rotor group') && !opts.includes('Hub') && ['Driveshaft group', 'Swinglink hub group', 'Orbiting scroll group', 'Swinglink counterweight space', 'Rotor CW space A', 'Rotor CW space B'].every(o => opts.includes(o)), opts.join('|'));
       // ---- grouping: select the rotor parts, group them, give the group the Rotor role ----
       const rotorParts = ['Rotor core', 'Magnet 1', 'Magnet 2', 'Magnet 3', 'Magnet 4', 'Rivet 1', 'Rivet 2', 'Rivet 3', 'Rivet 4'];
       await p.click(`#bodies tr[data-row="${await idx(rotorParts[0])}"] .n`);
@@ -51,11 +52,11 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       await role('Crescent space', 'clrc'); await role('Rotor CW space A', 'clra'); await role('Rotor CW space B', 'clrb');
       // ---- hide / unhide all: display only ----
       const r0 = await resid();
-      await p.click('#hideall');
-      check('Hide all hides every body; residuals unchanged', await p.evaluate(() => rab.st.bodies.every(b => !b.on) && [...document.querySelectorAll('#bodies input[data-on]')].every(e => !e.checked)) && await resid() === r0, r0 + ' → ' + await resid());
+      await p.uncheck('#visall'); // alpha.11: the master checkbox replaces Hide all / Unhide all
+      check('master checkbox (was Hide all) hides every body; residuals unchanged', await p.evaluate(() => rab.st.bodies.every(b => !b.on) && [...document.querySelectorAll('#bodies input[data-on]')].every(e => !e.checked)) && await resid() === r0, r0 + ' → ' + await resid());
       await shot('hide-all.png', '#s-import');
-      await p.click('#unhideall');
-      check('Unhide all shows every body', await p.evaluate(() => rab.st.bodies.every(b => b.on)));
+      await p.check('#visall');
+      check('master checkbox (was Unhide all) shows every body', await p.evaluate(() => rab.st.bodies.every(b => b.on)));
       const i1 = await idx('Tip seal'); await p.uncheck(`input[data-on="${i1}"]`);
       check('each row keeps its own visibility checkbox (display only)', await p.evaluate(i => !rab.st.bodies[i].on && rab.st.bodies.filter(b => !b.on).length === 1, i1) && await resid() === r0);
       await p.check(`input[data-on="${i1}"]`);
@@ -105,8 +106,8 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       check('menus close with Escape', !(await p.evaluate(() => !!document.querySelector('.vb-pop'))));
       await p.click('[data-menu="display"]'); await p.click('[data-display="shaded-edges"]');
       // ---- rotor balance ----
-      check('rotor section lists the roles', /Rotor:.*Rotor core/s.test(await p.textContent('#rotroles')) && /Swinglink centre: Swinglink centre/.test(await p.textContent('#rotroles')));
-      check('materials default: crescent = swinglink, counterweights = rotor', /same as the swinglink/.test(await p.textContent('#rotmats')) && (await p.textContent('#rotmats')).match(/same as the rotor/g)?.length === 2);
+      check('rotor section lists the roles', /Rotor group:.*Rotor core/s.test(await p.textContent('#rotroles')) && /Swinglink hub group: Swinglink centre/.test(await p.textContent('#rotroles')));
+      check('materials default: swinglink counterweight = swinglink hub, counterweights = rotor', /same as the swinglink hub/.test(await p.textContent('#rotmats')) && (await p.textContent('#rotmats')).match(/same as the rotor/g)?.length === 2);
       await p.click('#rotgen');
       check('Generate runs in a worker with Cancel', await p.isVisible('#rcancel').catch(() => false) || await p.evaluate(() => !!rab.rotor.result()));
       await p.waitForFunction(() => !!rab.rotor.result(), null, { timeout: 120000 });
@@ -143,7 +144,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       // ---- session round trip ----
       const [sd] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => document.querySelector('[data-exp="json"]').click())]);
       const sess = JSON.parse(fs.readFileSync(await sd.path(), 'utf8'));
-      check('session: version, display-only visibility, groups, rotor settings', sess.version === '0.2.0-alpha.10' && sess.bodyVisibility === 'display' && sess.bodies.filter(x => x.group === 'Rotor parts').length === 9 && sess.rotor?.orbitPos === 'model');
+      check('session: version, display-only visibility, groups, rotor settings', sess.version === VER && sess.bodyVisibility === 'display' && sess.bodies.filter(x => x.group === 'Rotor parts').length === 9 && sess.rotor?.orbitPos === 'model');
       const keep = sess.bodies.filter((x, i) => i > 0 && x.group === 'Rotor parts').length; sess.bodies[0].group = '<img src=x onerror=alert(1)>'; sess.rotor.extras = [{ name: 'Bearing', mass: 12, with: 'orbit' }, { name: '<b>x</b>', mass: 1, with: 'orbit' }];
       const sp = path.join(require('os').tmpdir(), 'rab-a9-session.json'); fs.writeFileSync(sp, JSON.stringify(sess));
       await p.evaluate(() => rab.st.bodies.forEach(b => { b.group = ''; })); await p.setInputFiles('#file', sp); await p.waitForTimeout(800);

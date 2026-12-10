@@ -6,11 +6,12 @@ import { fitCylinder, fitLoop, faceOf, makeAxis, canon } from './fit.js';
 import { optimize } from './optimize.js';
 import { toStep } from './step-export.js';
 import { createView } from './view.js';
-import { ROLES, roleOf, setRole, roleIndex, inResiduals, normalizeRoles, SINGLE, REGION } from './roles.js';
+import { ROLES, ROLE_IDS, SECTIONS, roleOf, roleInfo, roleLabel, setRole, roleIndex, inResiduals, normalizeRoles, SINGLE, REGION, massRole, materialSet, missingOf } from './roles.js';
+import { HOW_TITLE, HOW_STEPS, ROLE_HINT_ROWS, STATUS_DONE, STATUS_NEEDS } from './help-text.js';
 import { createViewbar } from './viewbar.js';
 import { createRotor, restoreRotor, exportRotor } from './rotor-ui.js';
 import { validGroup } from './session-schema.js';
-import { MATERIALS, CUSTOM, materialId, materialName, applyMaterial, addedMaterial, gcc, validRho } from './materials.js';
+import { MATERIALS, CUSTOM, preset, materialId, materialName, applyMaterial, addedMaterial, gcc, validRho } from './materials.js';
 import { momentUnc, momentUncParts, verdictU, movePin, staticOf, pinFromAxis, pinTyped, pinPoint, orbitU, isoReadout, checkBalance, vec, basis, bodyMoments, sumMoments, correctionTarget } from './statics.js';
 import { faceTris, fitCylinderTris, fitPlane } from './fit.js';
 import { BALANCE_DEFAULT, exportBalance, restoreBalance } from './balance-session.js';
@@ -25,7 +26,7 @@ import { createUI, sortOrder, bodyInfoHtml } from './ui.js';
 import { validName, idName, manualOrder, blockOrder, moveItems, massToG, knownDensity, knownText, cleanKnown, cleanCgRef, relativeTo, cleanList, snapshot, snapDiffers, applySnapshot, createHistory } from './parts.js';
 import { brepEdges, snapAt, SNAP_LABEL, SNAP_DEFAULT } from './snap.js';
 
-const VERSION = '0.2.0-alpha.10', $ = s => document.querySelector(s);
+const VERSION = '0.2.0-alpha.11', $ = s => document.querySelector(s);
 // Without WebGL (blocked, no GPU and no software fallback) everything but the 3-D view still works.
 let view; try { view = createView($('#view')); } catch (e) {
   view = new Proxy({}, { get: () => () => null }); queueMicrotask(() => card('err', `<b>3-D view unavailable</b>: WebGL could not start (${esc(e.message)}). Mass properties, balancing and export still work; enable hardware acceleration in the browser settings for the view.`));
@@ -66,7 +67,7 @@ function runImport(f, buf) {
   });
 }
 
-// ---------- STL import (0.2.0-alpha.5): parsed in a worker; the body becomes a Counterweight (existing) ----------
+// ---------- STL import (0.2.0-alpha.5): parsed in a worker; the body becomes an Existing counterweight group body ----------
 function runStl(f, buf, unit) {
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('./stl-worker.js', import.meta.url), { type: 'module' }), t0 = performance.now(); let stage = 'Starting', done = false;
@@ -83,13 +84,13 @@ async function loadStl(f) {
   const unit = $('#stlunit').value, d = await runStl(f, await f.arrayBuffer(), unit);
   const hub = st.bodies.find(b => roleOf(b) === 'hub'), am = addedMaterial(st.bal.added, hub), rho = am?.rho ?? +$('#defrho').value;
   const b = { name: safeName(f.name.replace(/\.stl$/i, ''), 'STL body'), stepName: d.name || '(STL)', product: '', file: f.name, pos: d.pos, idx: d.idx, vol: d.vol, rho, sign: 1, on: true,
-    src: am ? 'added material' : 'default', mat: materialId(rho), role: 'cw', faces: [], unc: null, mesh: { tris: d.tris, deflection: 0, coarsened: false, stl: unit } };
+    src: am ? 'added material' : 'default', mat: materialId(rho), role: '', faces: [], unc: null, mesh: { tris: d.tris, deflection: 0, coarsened: false, stl: unit } }; // 0.2.0-alpha.11: new bodies start with no role
   const g = st.bodies.findIndex(x => x.generated), gb = g >= 0 ? st.bodies.splice(g, 1)[0] : null;
   uniqueNames([b], st.bodies); b.origName ??= b.name; st.bodies.push(b); if (gb) st.bodies.push(gb);
   if (d.open || d.nonManifold) card('warn', `${esc(f.name)}: the STL is not a closed solid (${esc(d.open)} open, ${esc(d.nonManifold)} non-manifold edges) — its volume and CG are not reliable.`);
   if (d.flipped) card('info quiet', `${esc(f.name)}: the STL was inside-out; its orientation was flipped.`);
-  if (gb) card('warn', `${esc(f.name)}: imported as a Counterweight (existing) while <i>${esc(gb.name)}</i> is still present — both count in check mode; remove one.`);
-  status(`${f.name}: STL · ${d.tris} triangles · ${unit} · Counterweight (existing) · ${am ? 'added material' : 'default'} ${rho} kg/m³`);
+  if (gb) card('warn', `${esc(f.name)}: imported while <i>${esc(gb.name)}</i> is still present — remove one.`);
+  status(`${f.name}: STL · ${d.tris} triangles · ${unit} · no role yet (pick one in the parts list) · ${am ? 'rotor material' : 'default'} ${rho} kg/m³`);
 }
 
 let busy = false;
@@ -194,34 +195,61 @@ function update() {
 
 // ---------- UI ----------
 const srcText = b => `${b.sign < 0 ? 'removal (−m) · ' : ''}${esc(b.src)}${b.material ? ' · ' + esc(b.material) : ''} · V ${fmt(b.vol.m)} mm³${b.unc ? ` · ${b.unc.low ? '≥' : b.unc.rough ? '~' : ''}±${fmt(b.unc.dc * 1000, 2)} µm CoM` : ''}${b.mesh?.fine ? ' · fine rotor mesh' : b.mesh?.coarsened ? ' · coarsened mesh' : ''}`;
+// ---------- 0.2.0-alpha.11: parts list, look style A ----------
+// Each part / group is two lines: the name line (tinted in the role colour) with the status glyph (yellow ! until
+// complete, green check when complete) and the "i" button (details, Rename, red trash-can Remove), then the Role and
+// Material dropdowns. "Custom…" opens a density popup and "Known mass…" a mass popup (kg / lb); they replace the density
+// box and the known-mass bar. The mass estimate sits small in the corner. One master visibility checkbox in the header.
 const viewRoles = () => st.bodies.map(b => b.generated && roleOf(b) === 'cw' ? 'gen' : roleOf(b));
-const roleBadge = b => { const r = ROLES.find(x => x.id === roleOf(b)); return r?.short ? ` <span class="rb ${r.id}" title="${r.title}">${r.short}</span>` : ''; };
-const roleSel = (b, i) => `<select data-role="${i}" title="Balance role">${ROLES.map(r => `<option value="${r.id}" ${roleOf(b) === r.id ? 'selected' : ''} title="${r.title}">${r.label}</option>`).join('')}</select>`;
-const matSel = (b, i) => { const id = b.mat ?? materialId(b.rho); return `<select data-mat="${i}" title="Material preset (sets the density)">${MATERIALS.map(m => `<option value="${m.id}" ${id === m.id ? 'selected' : ''}>${m.name}</option>`).join('')}<option value="${CUSTOM}" ${id === CUSTOM ? 'selected' : ''}>Custom${id === CUSTOM ? ' ' + +gcc(b.rho).toPrecision(5) : ''}</option></select>`; };
-// 0.2.0-alpha.8: compact 18 px rows (alpha.7: 54 px), sortable from the headers, role + material side by side; the
-// details that were printed in the row (source, V, ± CoM, mesh, open edges, role badge) are behind the ⓘ popover. The
-// source line stays in the row's DOM (hidden), so the content is unchanged.
+const roleBadge = b => { const r = roleInfo(roleOf(b)); return r?.short ? ` <span class="rb ${r.id}" title="${esc(r.title)}">${r.short}</span>` : ''; };
+const roleOpts = cur => SECTIONS.map(([k, l]) => `<optgroup label="${l}">${ROLES.filter(r => r.sec === k).map(r => `<option value="${r.id}" ${cur === r.id ? 'selected' : ''} title="${esc(r.title)}">${r.label}</option>`).join('')}</optgroup>`).join('');
+const roleSel = (b, i) => { const r = roleOf(b), info = roleInfo(r); return `<select data-role="${i}" class="rsel${r ? '' : ' ph'}" title="${esc(info ? info.title : 'Choose the balance role (hover an entry for what belongs in it)')}" aria-label="Role of ${esc(b.name)}">${r ? '' : '<option value="" selected disabled>Role…</option>'}${roleOpts(r)}</select>`; };
+const KNOWN = 'known';
+// material dropdown: presets, "Custom…" (density popup) and "Known mass…" (mass popup). An unset material shows
+// "Material…"; a custom density / known mass shows its value and keeps an entry to edit it. cur: { set, id, rho, known, mixed }
+function matOptions(cur) {
+  const pre = MATERIALS.map(m => `<option value="${m.id}" ${cur.set && !cur.known && !cur.mixed && cur.id === m.id ? 'selected' : ''}>${m.name}</option>`).join('');
+  const cus = cur.set && !cur.known && !cur.mixed && cur.id === CUSTOM ? `<option value="${CUSTOM}" selected>Custom ${+gcc(cur.rho).toPrecision(5)}</option><option value="custom-edit">Custom…</option>` : '<option value="custom-edit">Custom…</option>';
+  const kn = cur.known ? `<option value="${KNOWN}" selected>Known ${esc(knownText(cur.known))}</option><option value="known-edit">Known mass…</option>` : '<option value="known-edit">Known mass…</option>';
+  return (cur.mixed ? '<option value="" selected disabled>(mixed)</option>' : !cur.set && !cur.known ? '<option value="" selected disabled>Material…</option>' : '') + pre + cus + kn;
+}
+const matSel = (b, i) => {
+  const r = roleOf(b);
+  if (r && !massRole(r)) return `<select data-mat="${i}" class="msel na" disabled aria-label="Material of ${esc(b.name)}" title="${REGION.has(r) ? 'A clearance space adds no mass' : 'Ignored: left out of the balance'}"><option>${REGION.has(r) ? 'No mass' : 'Not counted'}</option></select>`;
+  const set = materialSet(b) && !b.known, cur = { set, id: b.mat ?? materialId(b.rho), rho: b.rho, known: b.known || null };
+  return `<select data-mat="${i}" class="msel${set || b.known ? '' : ' ph'}" title="Material (sets the density). Custom… types a density; Known mass… sets it from a weighed mass" aria-label="Material of ${esc(b.name)}">${matOptions(cur)}</select>`;
+};
+const statusHtml = miss => miss.length ? `<span class="st need" data-status="need" title="${esc(STATUS_NEEDS + miss.join(', '))}" role="img" aria-label="${esc(STATUS_NEEDS + miss.join(', '))}">!</span>` : `<span class="st ok" data-status="ok" title="${esc(STATUS_DONE)}" role="img" aria-label="${esc(STATUS_DONE)}">✓</span>`;
 const openTxt = b => b.unreliable ? `${b.open} open/non-manifold edges (${pct(b.frac)} of edges), volume closure error ${fmt(b.eps, 2)}: mesh not closed, mass properties unreliable` : b.open ? `${b.open} open/non-manifold edges (${pct(b.frac)} of edges) but the mesh closes (volume closure error ${fmt(b.eps, 2)} ≤ 1e-4): mass properties OK` : '';
-// 0.2.0-alpha.9: bodies can be grouped (b.group); a group row selects its members, gives them all one role and shows /
-// hides them together. Every body row keeps its own visibility checkbox (display only).
-// 0.2.0-alpha.10: rows drag to reorder (not the generated piece); a double-click on a name renames it; member rows are indented
-// under their group with a tree guide (gm-last: the last member)
 const kmTag = k => k ? `<span class="kmtag" title="Known mass ${esc(knownText(k))}: the density is set from it">⚖ ${esc(knownText(k))}</span>` : '';
-const rowHtml = (i, member, last) => { const b = st.bodies[i]; return `<tr data-row="${i}" class="${st.sels.includes(i) ? 'sel' : ''}${roleOf(b) ? ' role-' + roleOf(b) : ''}${member ? ' gm' : ''}${last ? ' gm-last' : ''}${b.generated ? ' gen' : ''}"${b.generated ? '' : ' draggable="true"'}><td><input type="checkbox" data-on="${i}" ${b.on ? 'checked' : ''} aria-label="Show ${esc(b.name)}"></td>
-    <td title="${esc(b.name)}"><div class="nmc"><span class="n" title="${b.generated ? '' : 'Double-click to rename'}">${esc(b.name)}</span><button class="ib${b.unreliable ? ' warn' : ''}" data-info="${i}" aria-label="Details for ${esc(b.name)}" aria-expanded="false" title="${b.unreliable ? 'Mesh not closed — mass properties unreliable. ' : ''}Details: volume, density, CG, tolerance, mesh">i</button>${b.unreliable ? `<span class="wmark" title="${openTxt(b)}">⚠</span>` : ''}</div><div class="src" data-src="${i}">${srcText(b)}</div></td>
-    <td class="rm"><div class="rmw">${roleSel(b, i)}${matSel(b, i)}</div></td><td><input type="number" step="any" data-rho="${i}" value="${esc(b.rho)}" aria-label="Density of ${esc(b.name)}, kg/m³"></td><td data-mass="${i}">${REGION.has(roleOf(b)) ? '<span class="hint" title="A region, not material">region</span>' : fmt(bmass(b)) + kmTag(b.known)}</td></tr>`; };
+const massTxt = b => REGION.has(roleOf(b)) ? '<span title="A clearance space, not material">no mass</span>' : `${fmt(bmass(b))} g`;
+const rowHtml = (i, member, last) => { const b = st.bodies[i], r = roleOf(b), miss = missingOf(b, st.groupKnown); return `<tr data-row="${i}" class="ent${st.sels.includes(i) ? ' sel' : ''}${r ? ' role-' + r : ' role-none'}${member ? ' gm' : ''}${last ? ' gm-last' : ''}${b.generated ? ' gen' : ''}"${b.generated ? '' : ' draggable="true"'}><td class="vis"><input type="checkbox" data-on="${i}" ${b.on ? 'checked' : ''} aria-label="Show ${esc(b.name)}"></td>`
+    + `<td class="ec"><div class="nl"><span class="n" title="${esc(b.name)}${b.generated ? '' : ' (double-click to rename)'}">${esc(b.name)}</span>${b.unreliable ? `<span class="wmark" title="${openTxt(b)}">⚠</span>` : ''}<span class="grow"></span>${statusHtml(miss)}<button class="ib${b.unreliable ? ' warn' : ''}" data-info="${i}" aria-label="Details, rename or remove ${esc(b.name)}" aria-expanded="false" title="${b.unreliable ? 'Mesh not closed — mass properties unreliable. ' : ''}Details, Rename, Remove">i</button></div>`
+    + `<div class="ml">${roleSel(b, i)}${matSel(b, i)}</div><div class="ms" data-mass="${i}">${massTxt(b)}${kmTag(b.known)}</div><div class="src" data-src="${i}">${srcText(b)}</div></td></tr>`; };
 const groupMembers = g => st.bodies.map((b, i) => b.group === g ? i : -1).filter(i => i >= 0);
+function groupMat(mem) {
+  const g = st.bodies[mem[0]]?.group, mat = mem.map(i => st.bodies[i]).filter(b => massRole(roleOf(b)) || !roleOf(b));
+  if (g && st.groupKnown[g]) return { known: st.groupKnown[g].known };
+  if (!mat.length) return { none: true };
+  const ids = new Set(mat.map(b => (materialSet(b) && !b.known) ? (b.mat ?? materialId(b.rho)) + ':' + b.rho : '?'));
+  if (ids.size > 1) return { mixed: true };
+  const b = mat[0]; return { set: materialSet(b) && !b.known, id: b.mat ?? materialId(b.rho), rho: b.rho };
+}
 function groupRowHtml(g, mem) {
   const roles = new Set(mem.map(i => roleOf(st.bodies[i]))), one = roles.size === 1 ? [...roles][0] : null, on = mem.filter(i => st.bodies[i].on).length;
   const sel = mem.length && mem.every(i => st.sels.includes(i)), col = !!st.ui.collapsed?.[g], mass = mem.reduce((a, i) => a + (REGION.has(roleOf(st.bodies[i])) ? 0 : bmass(st.bodies[i])), 0);
-  return `<tr class="grp${sel ? ' sel' : ''}" data-grp="${esc(g)}" draggable="true"><td><input type="checkbox" data-gon="${esc(g)}" ${on === mem.length ? 'checked' : ''} ${on > 0 && on < mem.length ? 'data-mixed="1"' : ''} aria-label="Show group ${esc(g)}"></td>
-    <td title="Group ${esc(g)}: click to select the whole group"><div class="nmc"><button class="gt" data-gtog="${esc(g)}" aria-expanded="${!col}" aria-label="${col ? 'Expand' : 'Collapse'} group ${esc(g)}">${col ? '▸' : '▾'}</button><span class="n" title="Double-click to rename the group"><b>${esc(g)}</b></span> <small class="hint">${mem.length} bod${mem.length === 1 ? 'y' : 'ies'}</small></div></td>
-    <td class="rm"><div class="rmw"><select data-grole="${esc(g)}" title="Role for every body in the group" aria-label="Role for group ${esc(g)}">${one == null ? '<option value="" selected disabled>(mixed)</option>' : ''}${ROLES.map(r => `<option value="${r.id}" ${one === r.id ? 'selected' : ''} title="${r.title}">${r.label}</option>`).join('')}</select></div></td><td></td><td>${fmt(mass)}${kmTag(st.groupKnown[g]?.known)}</td></tr>`;
+  const miss = [...new Set(mem.flatMap(i => missingOf(st.bodies[i], st.groupKnown)))], nmiss = mem.filter(i => missingOf(st.bodies[i], st.groupKnown).length).length;
+  const gm = groupMat(mem), info = one ? roleInfo(one) : null;
+  const msel = gm.none ? `<select data-gmat="${esc(g)}" class="msel na" disabled aria-label="Material for group ${esc(g)}"><option>No mass</option></select>`
+    : `<select data-gmat="${esc(g)}" class="msel${gm.set || gm.known || gm.mixed ? '' : ' ph'}" title="Material for every member with mass; Known mass… is the mass of the whole group" aria-label="Material for group ${esc(g)}">${matOptions(gm)}</select>`;
+  return `<tr class="grp ent${sel ? ' sel' : ''}${one ? ' role-' + one : ' role-none'}" data-grp="${esc(g)}" draggable="true"><td class="vis"><input type="checkbox" data-gon="${esc(g)}" ${on === mem.length ? 'checked' : ''} ${on > 0 && on < mem.length ? 'data-mixed="1"' : ''} aria-label="Show group ${esc(g)}"></td>`
+    + `<td class="ec"><div class="nl"><button class="gt" data-gtog="${esc(g)}" aria-expanded="${!col}" aria-label="${col ? 'Expand' : 'Collapse'} group ${esc(g)}">${col ? '▸' : '▾'}</button><span class="n" title="Group ${esc(g)}: click to select the whole group, double-click to rename"><b>${esc(g)}</b></span><small class="cntg">${mem.length} bod${mem.length === 1 ? 'y' : 'ies'}</small><span class="grow"></span>${statusHtml(miss.length ? [...miss, `(${nmiss} of ${mem.length} members)`] : [])}<button class="ib" data-ginfo="${esc(g)}" aria-label="Group ${esc(g)}: rename, ungroup or remove" aria-expanded="false" title="Group details, Rename, Ungroup, Remove">i</button></div>`
+    + `<div class="ml"><select data-grole="${esc(g)}" class="rsel${one ? '' : ' ph'}" title="${esc(info ? info.title : 'Role for every body in the group')}" aria-label="Role for group ${esc(g)}">${one == null ? '<option value="" selected disabled>(mixed)</option>' : one === '' ? '<option value="" selected disabled>Role…</option>' : ''}${roleOpts(one)}</select>${msel}</div><div class="ms">${fmt(mass)} g${kmTag(st.groupKnown[g]?.known)}</div></td></tr>`;
 }
 function renderBodies() {
   // 0.2.0-alpha.10: the manual order (drag) is the base; a column sort orders by its key with ties in manual order.
   // st.order is the order the list shows (group members together), used by Shift-click ranges and drag.
-  st.order = blockOrder(sortOrder(st.bodies, st.ui.sort, { bmass, roleOf, label: r => ROLES.find(x => x.id === r)?.label ?? '' }, manualOrder(st.bodies, st.man)), st.bodies);
+  st.order = blockOrder(sortOrder(st.bodies, st.ui.sort, { bmass, roleOf, label: r => r ? roleLabel(r) : '', region: b => REGION.has(roleOf(b)) }, manualOrder(st.bodies, st.man)), st.bodies);
   st.ui.collapsed ??= {};
   const seen = new Set(), out = [];
   for (const i of st.order) {
@@ -234,22 +262,30 @@ function renderBodies() {
   $('#bodies tbody').innerHTML = out.join('');
   document.querySelectorAll('#bodies input[data-mixed]').forEach(el => { el.indeterminate = true; });
   const gs = [...seen]; $('#grpto').innerHTML = `<option value="">Add to group…</option>${gs.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}`; $('#grpto').disabled = !gs.length; // 0.2.0-alpha.10
-  renderKnownBar();
+  renderGroupVis(); renderGroupBtns();
   view.setRoles(viewRoles()); renderNX(); ui?.bodies(); rotor?.render();
 }
-// visibility only: group checkboxes follow their members
+// visibility only: group checkboxes and the master checkbox follow their members
 function renderGroupVis() {
   document.querySelectorAll('#bodies input[data-gon]').forEach(el => { const m = groupMembers(el.dataset.gon), on = m.filter(i => st.bodies[i].on).length; el.checked = on === m.length; el.indeterminate = on > 0 && on < m.length; });
+  const va = $('#visall'); if (va) { const on = st.bodies.filter(b => b.on).length; va.checked = !!st.bodies.length && on === st.bodies.length; va.indeterminate = on > 0 && on < st.bodies.length; va.disabled = !st.bodies.length; }
+}
+// Group selected / Ungroup / Remove from group: enabled when they would do something
+function renderGroupBtns() {
+  const sel = st.sels.filter(i => st.bodies[i] && !st.bodies[i].generated), any = sel.some(i => st.bodies[i].group);
+  if ($('#grpmake')) { $('#grpmake').disabled = !sel.length; $('#grpundo').disabled = !any; $('#grpout').disabled = !any; }
 }
 function setAllVisible(on) { st.bodies.forEach((b, i) => { b.on = on; view.showBody(i, on); }); renderBodies(); status(on ? 'All bodies shown' : 'All bodies hidden (the balance is not changed; use the Ignore role to leave a body out)'); }
-function groupRole(g, role) {
-  const mem = groupMembers(g); if (!mem.length || !ROLES.some(r => r.id === role)) return renderBodies();
-  if (SINGLE.has(role) && mem.length > 1) { status(`${ROLES.find(r => r.id === role).label} is one body only — the group has ${mem.length}`); return renderBodies(); }
-  for (const i of mem) setRole(st.bodies, i, role);
-  if (Object.keys(st.groupKnown).length) applyKnown();
-  status(`Group ${g}: ${mem.length} bod${mem.length === 1 ? 'y' : 'ies'} set to ${ROLES.find(r => r.id === role).label}`);
+// role for several bodies at once (a multi-selection or a group); a clearance space is one body only
+function setRoles(list, role, label) {
+  list = list.filter(i => st.bodies[i] && !st.bodies[i].generated); if (!list.length || !ROLE_IDS.has(role)) return renderBodies();
+  if (SINGLE.has(role) && list.length > 1) { status(`${roleLabel(role)} is one body only — ${label} has ${list.length}`); return renderBodies(); }
+  const cleared = []; for (const i of list) cleared.push(...setRole(st.bodies, i, role));
+  if (Object.keys(st.groupKnown).length) applyKnown(); // a member that became a region changes the group's average density
+  status(cleared.length ? `${roleLabel(role)} moved to ${st.bodies[list[0]].name} (cleared from ${cleared.map(j => st.bodies[j].name).join(', ')})` : `${label}: ${list.length} bod${list.length === 1 ? 'y' : 'ies'} set to ${roleLabel(role)}`);
   st.check = null; view.setOutside(null); renderBodies(); renderBalanceInputs(); update();
 }
+const groupRole = (g, role) => setRoles(groupMembers(g), role, `Group ${g}`);
 function makeGroup() {
   const sel = st.sels.filter(i => st.bodies[i] && !st.bodies[i].generated); if (!sel.length) return status('Select the bodies to group first (Ctrl/⌘-click or Shift-click)');
   let name = $('#grpname').value.trim();
@@ -277,7 +313,7 @@ function addToGroup(g) {
   edit(`add ${sel.length} to ${g}`, () => { for (const i of sel) st.bodies[i].group = g; applyKnown(); });
   renderBodies(); status(`${sel.length} bod${sel.length === 1 ? 'y' : 'ies'} added to ${g} (${groupMembers(g).length} bodies)`);
 }
-function selectMany(list) { st.sels = list.slice(); st.sel = list.at(-1) ?? -1; queueMicrotask(renderKnownBar); view.select(st.sels); document.querySelectorAll('#bodies tr[data-row]').forEach(r => r.classList.toggle('sel', st.sels.includes(+r.dataset.row))); document.querySelectorAll('#bodies tr[data-grp]').forEach(r => { const m = groupMembers(r.dataset.grp); r.classList.toggle('sel', m.length > 0 && m.every(i => st.sels.includes(i))); }); touchCG(); ui?.selected(); }
+function selectMany(list) { st.sels = list.slice(); st.sel = list.at(-1) ?? -1; view.select(st.sels); document.querySelectorAll('#bodies tr[data-row]').forEach(r => r.classList.toggle('sel', st.sels.includes(+r.dataset.row))); document.querySelectorAll('#bodies tr[data-grp]').forEach(r => { const m = groupMembers(r.dataset.grp); r.classList.toggle('sel', m.length > 0 && m.every(i => st.sels.includes(i))); }); touchCG(); renderGroupBtns(); ui?.selected(); }
 // ---------- 0.2.0-alpha.10: list and set-up edits with Undo / Redo ----------
 // edit(label, fn): run one list / set-up edit and record it (src/parts.js snapshots: membership, manual order, names,
 // groups, densities from a known mass, group known masses, CG reference). The optimiser's own Undo is separate.
@@ -312,12 +348,12 @@ function rebind(mut) {
     renderAxis();
   }
   view.setRoles(viewRoles()); view.select(st.sels); view.setCgRef(st.cgRef?.p ?? null);
-  renderBodies(); renderBalanceInputs(); renderCG(); touchCG(); renderKnownBar(); update();
+  renderBodies(); renderBalanceInputs(); renderCG(); touchCG(); update();
 }
 // Remove parts: out of the list and the 3-D view (not hidden, not Ignore). Undo puts them back.
-function removeParts() {
-  const gone = st.sels.map(i => st.bodies[i]).filter(b => b && !b.generated);
-  if (!gone.length) return status(st.sels.some(i => st.bodies[i]?.generated) ? 'The generated counterweight is removed with Remove in step 4 (Generate)' : 'Select the parts to remove first');
+function removeParts(list = st.sels) {
+  const gone = list.map(i => st.bodies[i]).filter(b => b && !b.generated);
+  if (!gone.length) return status('Select the parts to remove first');
   const label = gone.length === 1 ? `remove ${gone[0].name}` : `remove ${gone.length} parts`;
   edit(label, () => rebind(() => { st.bodies = st.bodies.filter(b => !gone.includes(b)); applyKnown(); }));
   status(`${gone.length === 1 ? gone[0].name + ' removed' : gone.length + ' parts removed'} from the list and the view (Undo puts ${gone.length === 1 ? 'it' : 'them'} back)`);
@@ -410,47 +446,12 @@ function applyKnown() {
   }
   return notes;
 }
-function knownTarget() {
-  const g = wholeGroup(); if (g) return { grp: g, label: `group ${g} (${groupMembers(g).length} bodies)`, known: st.groupKnown[g]?.known ?? null };
-  const s = st.sels.filter(i => st.bodies[i]); if (s.length !== 1 || st.bodies[s[0]].generated) return null;
-  const b = st.bodies[s[0]]; return { row: s[0], label: b.name, known: b.known ?? null };
-}
-function renderKnownBar() {
-  const el = $('#kmfor'); if (!el) return; const t = knownTarget();
-  for (const id of ['#kmval', '#kmunit', '#kmset']) $(id).disabled = !t; $('#kmclear').disabled = !t?.known;
-  el.innerHTML = t ? `Known mass of <b>${esc(t.label)}</b>` : 'Known mass <span class="hint">— select a part or a whole group</span>';
-  if (t && document.activeElement !== $('#kmval')) { $('#kmval').value = t.known ? t.known.value : ''; if (t.known) $('#kmunit').value = t.known.unit; }
-}
-function setKnown(clear = false) {
-  const t = knownTarget(); if (!t) return status('Select one part or one whole group to set its known mass');
-  const k = clear ? null : cleanKnown({ value: +$('#kmval').value, unit: $('#kmunit').value });
-  if (!clear && !k) return status('Known mass: enter a positive number (kg or lb)');
-  let notes = [];
-  if (t.grp) {
-    if (!clear) { const mat = groupMembers(t.grp).map(i => st.bodies[i]).filter(b => !REGION.has(roleOf(b))); if (!mat.length) return status(`Group ${t.grp} has no material bodies (only regions)`); }
-    edit(clear ? `clear known mass of ${t.grp}` : `known mass ${knownText(k)} for ${t.grp}`, () => {
-      const gk = { ...st.groupKnown }; if (clear) delete gk[t.grp]; else gk[t.grp] = { known: k }; st.groupKnown = gk;
-      if (clear) for (const i of groupMembers(t.grp)) { const b = st.bodies[i]; if (b.src === 'known mass' && !b.known) b.src = 'user'; }
-      notes = applyKnown();
-    });
-  } else {
-    const b = st.bodies[t.row];
-    if (!clear && (b.sign < 0 || REGION.has(roleOf(b)))) return status(`${b.name} is ${b.sign < 0 ? 'a removal body' : 'a region'} — a known mass applies to material parts`);
-    edit(clear ? `clear known mass of ${b.name}` : `known mass ${knownText(k)} for ${b.name}`, () => {
-      if (clear) { delete b.known; if (b.src === 'known mass') b.src = 'user'; } else b.known = k; notes = applyKnown();
-    });
-  }
-  renderBodies(); renderBalanceInputs(); touchCG(); renderKnownBar(); update();
-  if (notes.length) card('warn', `Known mass: ${esc(notes.join('; '))}.`);
-  const tb = t.grp ? groupMembers(t.grp).map(i => st.bodies[i]).filter(b => !REGION.has(roleOf(b))) : [st.bodies[t.row]], rb = (t.grp && tb.find(b => !b.known)) || tb[0];
-  status(clear ? `Known mass cleared for ${t.label} (densities stay as they are until you change them)` : `Known mass ${knownText(k)} for ${t.label}: ${t.grp ? 'average density' : 'density'} ${fmt(rb.rho, 5)} kg/m³ · mass now ${fmt(tb.reduce((a, b) => a + bmass(b), 0))} g`);
-}
 // a typed density or material on a body whose density came from a known mass replaces that known mass
 function dropKnownFor(b) {
   let n = '';
   if (b.known) { delete b.known; n = `known mass of ${b.name} cleared`; }
   if (b.group && st.groupKnown[b.group]) { const gk = { ...st.groupKnown }; delete gk[b.group]; st.groupKnown = gk; n = `known mass of group ${b.group} cleared`; }
-  if (n) { status(n + ' (you typed a density)'); renderKnownBar(); }
+  if (n) status(n + ' (you chose a material or density)');
 }
 // ---------- CG reference point ----------
 function setCgRef(ref, msg) {
@@ -509,7 +510,7 @@ function select(i, from, ev) {
   view.select(st.sels);
   document.querySelectorAll('#bodies tr[data-row]').forEach(r => r.classList.toggle('sel', st.sels.includes(+r.dataset.row)));
   if (i >= 0 && from === 'view') { document.querySelector(`#bodies tr[data-row="${i}"]`)?.scrollIntoView({ block: 'nearest' }); status(`Selected ${st.bodies[i].name}`); }
-  touchCG(); ui?.selected(); renderKnownBar();
+  touchCG(); renderGroupBtns(); ui?.selected();
 }
 const PICK = { band: 'click a planar face square to the axis for the band start', cyl: 'click a cylindrical face', loop: 'click a face next to a circular edge (hole, boss, end face)', pts: 'click the first point', pt: 'click a spot on the model for the axis point', nrm: 'click a planar face for the axis direction', pin: 'click the drive pin\'s cylindrical face', cgref: 'click an edge end, arc or edge for the CG reference point' };
 function pickUI() {
@@ -556,7 +557,7 @@ function onPick(hit) {
   const t = pk.mode === 'cyl' ? hit.point.reduce((a, v, k) => a + (v - r.p[k]) * r.d[k], 0) : 0, p = r.p.map((v, k) => v + t * r.d[k]);
   setAxis({ p, d: r.d }, 'C', `${pk.mode === 'cyl' ? 'cylinder' : 'circular edge'} of ${b.name}: r = ${fmt(r.r, 4)} mm, fit RMS ${fmt(100 * r.rms, 2)} % of r`);
 }
-view.onClick((hit, e) => st.pick ? onPick(hit) : select(hit ? hit.body : -1, 'view', e));
+view.onClick((hit, e) => st.pick ? onPick(hit) : view.mode?.() === 'select' ? selectFromView(hit ? [hit.body] : [], e, false) : select(hit ? hit.body : -1, 'view', e));
 document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (ui?.escape()) return; if (st.pick) { const m = st.pick.mode; st.pick = null; view.setPicks([]); pickUI(); (m === 'cgref' ? cgrefmsg : axmsg)('Pick cancelled'); } else select(-1); });
 // 0.2.0-alpha.10: list / set-up shortcuts (not while typing in a box): Ctrl/⌘+Z undo, Ctrl/⌘+Shift+Z or Ctrl+Y redo,
 // Ctrl/⌘+S save, Delete removes the selected parts, F2 renames, Alt+↑ / Alt+↓ move the selected rows
@@ -627,7 +628,6 @@ const defBounds = (k, v) => /^(a0|rx|ry|rz)$/.test(k) ? [-180, 180] : k === 'swe
 
 $('#panel').addEventListener('input', e => {
   const el = e.target, card = el.closest('.tool');
-  if (el.dataset.rho) { const b = st.bodies[+el.dataset.rho]; dropKnownFor(b); b.rho = +el.value; b.src = 'user'; b.mat = materialId(b.rho); const ms = $(`[data-mat="${el.dataset.rho}"]`); if (ms) ms.outerHTML = matSel(b, +el.dataset.rho); $(`[data-mass="${el.dataset.rho}"]`).textContent = fmt(bmass(b)); $(`[data-src="${el.dataset.rho}"]`).innerHTML = srcText(b); if (roleOf(b) === 'hub') renderBalanceInputs(); renderNX(); return update(); }
   if (!card) return;
   const t = st.tools[+card.dataset.i], k = el.dataset.k;
   if (k === 'pts') { const p = el.value.split(';').map(s => s.split(',').map(Number)).filter(p => p.length === 2 && p.every(isFinite)); if (p.length >= 3) t.pts = p; }
@@ -642,16 +642,15 @@ $('#panel').addEventListener('change', e => {
   // 0.2.0-alpha.9: visibility only (the balance is not changed); Ignore leaves a body out of the balance
   if (el.dataset.on) { const i = +el.dataset.on; st.bodies[i].on = el.checked; view.showBody(i, el.checked); return renderGroupVis(); }
   if (el.dataset.gon != null) { const g = el.dataset.gon; st.bodies.forEach((b, i) => { if (b.group === g) { b.on = el.checked; view.showBody(i, el.checked); } }); return renderBodies(); }
+  if (el.id === 'visall') return setAllVisible(el.checked); // 0.2.0-alpha.11: master visibility checkbox
   if (el.dataset.grole != null) return groupRole(el.dataset.grole, el.value);
+  if (el.dataset.gmat != null || el.dataset.mat != null) return matChange(el); // 0.2.0-alpha.11
   if (el.id === 'grpto') { const g = el.value; el.value = ''; if (g) addToGroup(g); return; } // 0.2.0-alpha.10
-  if (el.id === 'kmunit' || el.id === 'kmval') return;
   if (el.id === 'axis') { const v = el.value; if (PRESET[v]) setAxis({ p: st.axis.p, d: PRESET[v] }, v); else if (v[0] === 'P') setAxis(principal(+v.slice(1)), v); else axmsg('custom axis: type the point and direction, or pick it in the 3-D view'); return; }
   if (/^[od][xyz]$/.test(el.id)) return typedAxis();
   if (el.id === 'defrho') { st.bodies.forEach(b => { if (b.src === 'default') { b.rho = +el.value; b.mat = materialId(b.rho); } }); renderBodies(); return update(); }
-  if (el.dataset.role != null) { const i = +el.dataset.role, cleared = setRole(st.bodies, i, el.value); if (Object.keys(st.groupKnown).length) applyKnown(); /* a member that became a region changes the group's average density */ if (cleared.length) status(`${ROLES.find(r => r.id === el.value).label} moved to ${st.bodies[i].name} (cleared from ${cleared.map(j => st.bodies[j].name).join(', ')})`); st.check = null; view.setOutside(null); renderBodies(); renderBalanceInputs(); return update(); }
-  if (el.dataset.mat != null) { const i = +el.dataset.mat, b = st.bodies[i]; dropKnownFor(b); if (el.value === CUSTOM) { b.mat = CUSTOM; b.src = 'user'; status(`${b.name}: custom density — type it in ρ (kg/m³)`); } else applyMaterial(b, el.value); renderBodies(); renderBalanceInputs(); return update(); }
-  if (el.id === 'added') { st.bal.added = el.value === CUSTOM ? { mode: CUSTOM, rho: validRho(+$('#addedrho').value) ? +$('#addedrho').value : null } : { mode: el.value, rho: null }; renderBalanceInputs(); return update(); }
-  if (el.id === 'addedrho') { st.bal.added = { mode: CUSTOM, rho: validRho(+el.value) ? +el.value : null }; return update(); }
+  // 0.2.0-alpha.11: with several rows selected, a Role choice on one of them applies to all of them
+  if (el.dataset.role != null) { const i = +el.dataset.role, list = st.sels.length > 1 && st.sels.includes(i) ? st.sels.slice() : [i]; return setRoles(list, el.value, list.length > 1 ? 'Selection' : st.bodies[i].name); }
   if (el.id === 'pine' || el.id === 'pinang') {
     const cur = pinNow(); const e = $('#pine').value.trim() === '' ? cur?.e ?? NaN : +$('#pine').value, a = $('#pinang').value.trim() === '' ? cur?.ang ?? 0 : +$('#pinang').value; const t = pinTyped(e, a); if (t.error) return pinmsg(t.error, true);
     // M8: a picked pin stays geometry — moved to the typed e / angle about the spin axis (unchanged values keep the current e / angle)
@@ -673,22 +672,18 @@ $('#panel').addEventListener('change', e => {
 $('#panel').addEventListener('focusout', e => { if (/^[od][xyz]$/.test(e.target.id)) typedAxis(); });
 $('#panel').addEventListener('keydown', e => { if (e.key === 'Enter' && /^[od][xyz]$/.test(e.target.id)) typedAxis(); });
 $('#panel').addEventListener('click', e => {
-  const el = e.target, row = el.closest('#bodies tr[data-row]'), grow = el.closest('#bodies tr[data-grp]');
+  const el = e.target.closest?.('button.fbtn') || e.target, /* alpha.11: a click on a filled button's icon or label */ row = el.closest('#bodies tr[data-row]'), grow = el.closest('#bodies tr[data-grp]');
   if (el.closest('[data-gtog]')) { const g = el.closest('[data-gtog]').dataset.gtog; st.ui.collapsed ??= {}; st.ui.collapsed[g] = !st.ui.collapsed[g]; return renderBodies(); }
-  if (grow && !el.closest('input') && !el.closest('select')) { const m = groupMembers(grow.dataset.grp); const add = e.ctrlKey || e.metaKey; selectMany(add ? [...new Set([...st.sels, ...m])] : m); return status(`Selected group ${grow.dataset.grp} (${m.length} bodies)`); }
-  if (el.id === 'hideall') return setAllVisible(false);
-  if (el.id === 'unhideall') return setAllVisible(true);
+  if (grow && !el.closest('input') && !el.closest('select') && !el.closest('.ib') && !el.closest('.gt')) { const m = groupMembers(grow.dataset.grp); const add = e.ctrlKey || e.metaKey; selectMany(add ? [...new Set([...st.sels, ...m])] : m); return status(`Selected group ${grow.dataset.grp} (${m.length} bodies)`); }
   if (el.id === 'grpmake') return makeGroup();
   if (el.id === 'grpundo') return ungroup();
   // 0.2.0-alpha.10
   if (el.id === 'grpout') return leaveGroup();
   if (el.id === 'rename') return renameSelected();
   if (el.id === 'rmpart') return removeParts();
-  if (el.id === 'kmset') return setKnown(false);
-  if (el.id === 'kmclear') return setKnown(true);
   if (el.id === 'cgrefclear') { if (st.pick?.mode === 'cgref') { st.pick = null; pickUI(); } cgrefmsg(''); return setCgRef(null, 'CG reference back to the WCS origin (0, 0, 0)'); }
   if (el.closest('input.rn')) return;
-  if (row && !el.closest('input') && !el.closest('.ib')) {
+  if (row && !el.closest('input') && !el.closest('select') && !el.closest('.ib')) {
     const i = +row.dataset.row, mod = e.ctrlKey || e.metaKey || e.shiftKey;
     if (e.detail > 1) return; // 0.2.0-alpha.10: the second click of a double-click (rename) keeps the selection
     if (!mod && i === st.sel && st.sels.length === 1) select(-1, 'list', e); else select(i, 'list', e);
@@ -709,15 +704,8 @@ $('#panel').addEventListener('click', e => {
   if (el.id === 'run') runOpt();
   if (el.id === 'calcg') calcCG();
   if (el.id === 'cancel') job?.cancel();
-  if (el.id === 'ccancel') cjob?.cancel();
   if (el.id === 'hcancel') hjob?.cancel();
   if (el.id === 'hubremesh') { const H = st.bodies[roleIndex(st.bodies).hub]; if (H) { H.fineState = ''; update(); } }
-  if (el.id === 'contain') runContain();
-  if (el.id === 'gen') runGen();
-  if (el.id === 'gcancel') gjob?.cancel();
-  if (el.id === 'genremove') removeGenerated();
-  if (el.id === 'genexport') exportGen();
-  if (el.id === 'xcancel') xjob?.cancel();
   if (el.id === 'copytable') copyNX();
   if (el.id === 'pinclear') { st.bal.pin = null; st.pinNote = ''; pinmsg(''); renderBalanceInputs(); update(); }
   if (el.id === 'ptcg') { const r = assemblyCG(st.bodies, st.sels); if (r.error) axmsg(r.error === 'none' ? 'select one or more bodies first, then snap the point to their CG' : 'net mass of the selection is not positive', true); else setAxis({ p: r.c, d: st.axis.d }, 'C', `axis point = CG of ${r.n} selected bod${r.n === 1 ? 'y' : 'ies'}; direction kept`); }
@@ -803,15 +791,12 @@ function renderPin() {
 }
 // M7: an orbiting-load body that became Hub or Boundary (or is gone) is cleared, so the maths matches the selector
 const loadOK = L => L.kind !== 'body' || (st.bodies[L.body] && roleOf(st.bodies[L.body]) !== 'hub' && !REGION.has(roleOf(st.bodies[L.body])));
-function checkLoad() { if (loadOK(st.bal.load)) return false; const b = st.bodies[st.bal.load.body]; st.bal.load = { kind: 'none', body: -1, mass: null }; status(`Orbiting load cleared${b ? ` (${b.name} is now ${ROLES.find(r => r.id === roleOf(b)).label})` : ''}`); return true; }
+function checkLoad() { if (loadOK(st.bal.load)) return false; const b = st.bodies[st.bal.load.body]; st.bal.load = { kind: 'none', body: -1, mass: null }; status(`Orbiting load cleared${b ? ` (${b.name} is now ${roleLabel(roleOf(b))})` : ''}`); return true; }
 function renderBalanceInputs() {
   checkLoad();
   const hi = roleIndex(st.bodies), hub = st.bodies[hi.hub], a = st.bal.added;
-  $('#added').innerHTML = `<option value="hub">Same as rotor${hub ? ' (' + esc(materialName(hub.mat ?? materialId(hub.rho), hub.rho)) + ')' : ''}</option>` + MATERIALS.map(m => `<option value="${m.id}">${m.name}</option>`).join('') + `<option value="${CUSTOM}">Custom…</option>`;
-  $('#added').value = a.mode; $('#addedrho').hidden = a.mode !== CUSTOM; if (a.mode === CUSTOM && a.rho) $('#addedrho').value = a.rho;
-  const am = addedMaterial(a, hub); $('#addedinfo').textContent = am ? `${fmt(gcc(am.rho), 4)} g/cc · added by the generator` : a.mode === 'hub' ? 'set a Rotor first' : 'type a density';
   const L = st.bal.load;
-  $('#load').innerHTML = '<option value="none">none</option><option value="mass">typed mass (g)</option>' + st.bodies.map((b, i) => roleOf(b) === 'hub' || REGION.has(roleOf(b)) || b.generated ? '' : `<option value="b${i}">${esc(b.name)}${roleOf(b) ? ' [' + ROLES.find(r => r.id === roleOf(b)).label + ']' : ''}</option>`).join('');
+  $('#load').innerHTML = '<option value="none">none</option><option value="mass">typed mass (g)</option>' + st.bodies.map((b, i) => roleOf(b) === 'hub' || REGION.has(roleOf(b)) || b.generated ? '' : `<option value="b${i}">${esc(b.name)}${roleOf(b) ? ' [' + roleLabel(roleOf(b)) + ']' : ''}</option>`).join('');
   $('#load').value = L.kind === 'body' ? 'b' + L.body : L.kind; if (!$('#load').value) { $('#load').value = 'none'; }
   $('#loadmass').hidden = L.kind !== 'mass'; if (L.kind === 'mass' && L.mass) $('#loadmass').value = L.mass;
   $('#hubmesh').value = st.bal.hubMesh === 'fast' ? 'fast' : 'fine';
@@ -850,7 +835,7 @@ function hubMeshSync() {
 function runHubMesh(uid) {
   const H = st.bodies.find(b => b.uid === uid); if (!H || hjob || busy || st.bal.hubMesh === 'fast' || roleOf(H) !== 'hub' || H.fine) return;
   const w = new Worker(new URL('./hub-worker.js', import.meta.url), { type: 'module' }), t0 = performance.now(); let stage = 'starting', done = false;
-  const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); const q = hjob?.thenGen; hjob = null; $('#hjob').hidden = true; if (q) setTimeout(() => { if (gjob?.queued) { dropQueuedGen(); runGen(); } }, 0); }; // L25: a Cancel in the gap (gjob already dropped) must not start the run
+  const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); hjob = null; $('#hjob').hidden = true; };
   const fail = m => { const b = st.bodies.find(x => x.uid === uid); if (b) b.fineState = m; finish(); update(); };
   const tick = setInterval(() => { const s = (performance.now() - t0) / 1000; $('#hjobmsg').textContent = `${H.name}: ${stage}… ${s.toFixed(0)} s`; if (s > HUB_TIMEOUT_S) fail(`fine rotor mesh timed out after ${HUB_TIMEOUT_S} s — using the import mesh; choose Fast for this file`); }, 250);
   hjob = { uid, cancel: why => { if (why === 'superseded') { finish(); return; } fail('fine rotor mesh cancelled — using the import mesh (Re-mesh rotor finely to retry)'); } };
@@ -894,23 +879,19 @@ function renderBalance(fr, sp) {
   renderPin();
   const out = $('#statout'), chk = $('#checkout'), S = balanceState(), b = basis(st.axis);
   const pin = S.pin, sp2 = sp || [0, 50], z0 = Math.min(sp2[0], pin?.z ?? 0), z1 = Math.max(sp2[1], pin?.z ?? 0); view.setPin(pin ? pinPoint(pin, st.axis, z0) : null, pin ? pinPoint(pin, st.axis, z1) : null);
-  renderGen(S, sp);
-  if (!S.hub) { out.innerHTML = '<p class="hint">Set the <b>Rotor</b> role (one or more bodies) for the static readout (and one body to Boundary for the generator).</p>'; chk.innerHTML = ''; return; }
-  // rotor-balance roles assigned: the row below is the older single-counterweight result (calculation unchanged)
-  const older = ['shaft', 'swing', 'orbit', 'clrc', 'clra', 'clrb'].some(k => Array.isArray(S.hi[k]) ? S.hi[k].length : S.hi[k] >= 0);
+  if (!S.hub) { out.innerHTML = '<p class="hint">Give one or more bodies the <b>Rotor group</b> role for the static readout.</p>'; chk.innerHTML = ''; return; }
   const row = (l, U, a, d = '') => `<tr><td>${l}</td><td><b>${U}</b></td><td>${a}</td><td class="hint">${d}</td></tr>`;
   const ref = `Angles: 0° = +u (world ${b.u.map(v => fmt(v, 4)).join(', ')}), 90° = +v (${b.v.map(v => fmt(v, 4)).join(', ')}), right-handed about the axis direction w (counter-clockwise seen from the +w end). An imbalance angle is the heavy spot; the counterweight goes at +180°.`;
   out.innerHTML = `<table><tr><th></th><th>|U| g·mm</th><th>∠</th><th></th></tr>
-    ${row(/^rotor\b/i.test(S.hub.name) ? `<i>${esc(S.hub.name)}</i>` : `Rotor <i>${esc(S.hub.name)}</i>`, fmt(S.H.mag, 5), ang(S.H.ang), `m ${fmt(S.H.m, 5)} g · CG offset <b id="cgoff">${fmt(S.H.offset, 5)}</b> mm`)}
+    ${row(/^rotor\b/i.test(S.hub.name) ? `<i>${esc(S.hub.name)}</i>` : `Rotor group <i>${esc(S.hub.name)}</i>`, fmt(S.H.mag, 5), ang(S.H.ang), `m ${fmt(S.H.m, 5)} g · CG offset <b id="cgoff">${fmt(S.H.offset, 5)}</b> mm`)}
     ${row('Orbiting load', S.lm > 0 && S.pin ? fmt(Math.hypot(...S.loadU), 5) : '—', S.lm > 0 && S.pin ? ang(S.pin.ang) : '—', S.lm > 0 ? `${fmt(S.lm, 5)} g${S.lb ? ' (' + esc(S.lb.name) + ')' : ''} at e ${S.pin ? fmt(S.pin.e, 4) + ' mm' : '? (set the pin)'}` : 'none')}
     ${row('Rotor + load', fmt(S.base.mag, 5), ang(S.base.ang), 'imbalance to cancel')}
-    ${row(older ? '<b>Needed counterweight</b> <i>(older single-counterweight result)</i>' : '<b>Needed counterweight</b>', fmt(S.target.planes[0].mag, 5), ang(S.target.planes[0].ang), older ? 'm·r of one piece that would cancel Rotor + load. The rotor-balance result (swinglink crescent and two rotor counterweights) is in <b>Rotor balance</b>.' : 'm·r of the added material')}
     </table><div class="iso">ISO 1940 (rotor + load, rotor mass ${fmt(S.H.m, 5)} g): ${isoTxt(S.isoBase)}</div>
     <div class="ref" id="angref">${ref}</div>${S.pin?.warn ? `<div class="flag">⚠ ${esc(S.pin.warn)}</div>` : ''}`;
-  if (!S.check) { chk.innerHTML = S.hi.cw.length ? '' : '<p class="hint">Check mode: set existing counterweight bodies to <b>Counterweight (existing)</b>.</p>'; return; }
+  if (!S.check) { chk.innerHTML = S.hi.cw.length ? '' : '<p class="hint">Check mode: give existing counterweight bodies the <b>Existing counterweight group</b> role.</p>'; return; }
   const c = S.check, pct = c.pct == null ? '—' : (100 * c.pct).toFixed(2) + ' %';
   const ou = c.state ? `<span class="ou ${c.state}" id="ouflag">${c.state === 'over' ? 'OVER-balanced' : c.state === 'under' ? 'UNDER-balanced' : 'matched'} ×${fmt(c.ratio, 4)}</span>` : '—';
-  const cOut = containFail(S.cws);
+  const cOut = '';
   const verdict = c.verdict == null ? (st.bal.tol?.kind === 'G' && st.bal.tol.value > 0 && !(st.bal.rpm > 0) ? '<span class="hint" id="needrpm">enter an RPM to grade against G' + esc(st.bal.tol.value) + '</span>' : '<span class="hint">set a tolerance (g·mm or G grade)</span>')
     : verdictHtml(cOut ? 'fail' : c.verdict, c.resid.mag, c.unc, c.limit, 'verdict', cOut, S.unc) + (st.bal.tol.kind === 'G' ? ` <span class="hint">(G${esc(st.bal.tol.value)} at ${esc(st.bal.rpm)} rpm, M ${fmt(S.M, 5)} g)</span>` : '');
   chk.innerHTML = `<h3 class="hint">Check mode — ${S.cws.length} existing counterweight bod${S.cws.length === 1 ? 'y' : 'ies'}</h3><table>
@@ -921,7 +902,7 @@ function renderBalance(fr, sp) {
     <div>Balance: ${ou} <span class="hint">(projection of the counterweight on −(rotor+load) ÷ |rotor+load|; &gt;1 over, &lt;1 under)</span></div>
     <div>Angle error ${c.angErr == null ? '—' : `<span class="${c.angFlag ? 'flag' : ''}" id="angerr">${fmt(c.angErr, 3)}°</span>`} · perpendicular ${c.perp == null ? '—' : fmt(100 * c.perp, 3) + ' % of |rotor+load|'}${c.angFlag ? ' <span class="flag">⚠ large angle (perpendicular) error</span>' : ''}</div>
     <div>ISO 1940 residual (rotor + counterweight, ${fmt(S.M, 5)} g): ${isoTxt(c.iso)}</div>
-    <div>${verdict}</div><div id="containres">${renderContain()}</div>`;
+    <div>${verdict}</div>`;
 }
 // M10: one verdict rendering for check mode and the generator. v: 'pass' | 'fail' | 'unresolved'.
 const hubUncTxt = u => `${fmt(u.hub, 3)}${u.hubFloor ? ` <span id="hubfloor">[mesh ± ${fmt(u.hubMesh, 2)}; set by the CAD-tolerance floor]</span>` : ''}${u.fineRunning ? ' <span class="hint">(fine rotor mesh running)</span>' : ''}`;
@@ -941,214 +922,14 @@ function verdictHtml(v, R, U, limit, id, contain = '', u = null) {
   const why = contain ? ` — <span class="flag">${esc(contain)}</span>` : v === 'pass' ? ` (|R| + U ≤ ${fmt(limit, 4)})` : ` (|R| − U > ${fmt(limit, 4)})`;
   return `<span class="verdict ${v === 'pass' ? 'pass' : 'fail'}" id="${id}">${v === 'pass' ? 'PASS' : 'FAIL'}</span> ${ru}${why}`;
 }
-// M11: a current containment result with a body outside blocks PASS (check mode and the generated piece).
-function containFail(idxs) {
-  const c = st.check; if (!c || c.key !== checkKey()) return genContainFail(idxs);
-  const bad = c.results.filter(r => idxs.includes(r.i) && !r.inside); return bad.length ? `containment: ${bad.map(r => r.name).join(', ')} outside the Boundary` : genContainFail(idxs);
-}
-// the generated piece's own (measured) containment also blocks a check-mode PASS
-function genContainFail(idxs) {
-  const gi = st.bodies.findIndex(b => b.generated); if (gi < 0 || !idxs.includes(gi) || !st.gen) return '';
-  const v = st.gen.verify, c = v ? (v.pending ? null : v.contained) : st.gen.meta?.contained;
-  return c === false ? `containment: ${st.bodies[gi].name} outside the Boundary` : '';
-}
-// containment (worker, Cancel)
-let cjob = null;
-const checkKey = () => { const hi = roleIndex(st.bodies); return [hi.boundary, ...hi.cw].map(i => i < 0 ? '-' : `${i}:${st.bodies[i].name}:${st.bodies[i].pos.length}`).join(','); };
-function renderContain() {
-  const c = st.check; if (!c) return '';
-  if (c.key !== checkKey()) return '<span class="hint">containment result is stale (roles changed) — run Check containment again</span>';
-  return c.results.map(r => `<div>${r.inside ? '<span class="verdict pass">inside</span>' : '<span class="verdict fail">outside</span>'} <b>${esc(r.name)}</b>: ${r.nOut} of ${r.n} vertices outside (${(100 * r.frac).toFixed(2)} %)${r.crossings ? ` · ${r.crossings} edges cross the boundary surface` : ''}${r.crossSkipped ? ' · edge-crossing check skipped (too large)' : ''}${r.hubOverlap?.nIn ? ` · <span class="flag">${r.hubOverlap.nIn} vertices inside the rotor</span>` : ''}</div>`).join('') + `<div class="hint">tolerance ${fmt(c.tol, 3)} mm (touching counts as inside); outside vertices are marked red in the view</div>`;
-}
-function runContain() {
-  const hi = roleIndex(st.bodies), msg = (m, bad) => { $('#containmsg').textContent = m; $('#containmsg').className = 'hint' + (bad ? ' bad' : ''); };
-  if (hi.boundary < 0) return msg('set one body as Boundary first', true);
-  if (!hi.cw.length) return msg('set one or more bodies as Counterweight (existing) first', true);
-  if (cjob) return msg('a check is already running', true);
-  const B = st.bodies[hi.boundary], H = rotorEntity(hi), defl = [B, ...hi.cw.map(i => st.bodies[i])].map(b => b.mesh?.deflection || 0);
-  const diag = Math.hypot(...[0, 1, 2].map(k => { let lo = 1 / 0, hi2 = -1 / 0; for (let i = k; i < B.pos.length; i += 3) { lo = Math.min(lo, B.pos[i]); hi2 = Math.max(hi2, B.pos[i]); } return hi2 - lo; }));
-  const tol = containTol(diag, defl), key = checkKey();
-  const w = new Worker(new URL('./check-worker.js', import.meta.url), { type: 'module' }), t0 = performance.now(); let stage = 'Starting', done = false;
-  const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); cjob = null; $('#cjob').hidden = true; };
-  const tick = setInterval(() => { $('#cjobmsg').textContent = `Containment: ${stage}… ${((performance.now() - t0) / 1000).toFixed(0)} s`; }, 250);
-  cjob = { cancel: () => { finish(); msg('containment check cancelled'); } }; $('#cjob').hidden = false; msg('');
-  w.onmessage = ({ data: d }) => {
-    if (d.type === 'progress') stage = d.stage;
-    else if (d.type === 'error') { finish(); msg('containment check failed: ' + d.message, true); }
-    else if (d.type === 'done') {
-      finish(); st.check = { key, tol, results: d.results, ms: performance.now() - t0 };
-      const flat = []; for (const r of d.results) for (const x of r.outPts) flat.push(x);
-      view.setOutside(flat); msg(`checked in ${((performance.now() - t0) / 1000).toFixed(1)} s`); update();
-    }
-  };
-  w.onerror = e => { e.preventDefault?.(); finish(); msg('containment worker failed: ' + (e.message || 'out of memory?'), true); };
-  const copy = b => ({ pos: Float64Array.from(b.pos), idx: Uint32Array.from(b.idx) });
-  w.postMessage({ boundary: copy(B), hub: H ? copy(H) : null, bodies: hi.cw.map(i => ({ i, name: st.bodies[i].name, ...copy(st.bodies[i]) })), tol });
-}
-// ---------- 0.2.0-alpha.3: axial band + counterweight generator (worker, Cancel) ----------
-const bandmsg = (m, bad) => { $('#bandmsg').textContent = m; $('#bandmsg').className = 'hint' + (bad ? ' bad' : ''); };
+// ---------- 0.2.0-alpha.11: the older single-counterweight path (Boundary, Generate counterweight, Check containment,
+// Needed counterweight) was removed. The axial band settings stay in the session; bandNow feeds balanceState only.
+const bandmsg = () => { };
 function bandNow(hub, pin) {
   const B = st.bal.band;
   if (B.mode === 'face') return faceBand(B.face, st.axis, B.thick);
   if (B.mode === 'typed') return typedBand(B.start, B.end);
   return hub ? autoBand(hub.pos, st.axis, axisFrame(), pin ? pin.ang : null) : { error: 'set a Rotor first' };
-}
-const bbDiag = b => { const lo = [1 / 0, 1 / 0, 1 / 0], hi = [-1 / 0, -1 / 0, -1 / 0]; for (let i = 0; i < b.pos.length; i++) { const k = i % 3; if (b.pos[i] < lo[k]) lo[k] = b.pos[i]; if (b.pos[i] > hi[k]) hi[k] = b.pos[i]; } return Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]); };
-const radialMax = b => { const fr = axisFrame(), R = fr.R, o = fr.o; let r = 0; for (let i = 0; i < b.pos.length; i += 3) { const x = b.pos[i] - o[0], y = b.pos[i + 1] - o[1], z = b.pos[i + 2] - o[2]; r = Math.max(r, Math.hypot(R[0] * x + R[1] * y + R[2] * z, R[3] * x + R[4] * y + R[5] * z)); } return r; };
-const genBody = () => st.bodies.find(b => b.generated) || null;
-const r6 = v => +(+v).toPrecision(9);
-// Everything the generated piece depends on; a different key marks the piece stale (regenerate).
-function genKey(S = balanceState()) {
-  const hi = S.hi, H = st.bodies[hi.hub], Bd = st.bodies[hi.boundary], am = addedMaterial(st.bal.added, H);
-  if (!H || !Bd) return '';
-  return JSON.stringify([hi.hubs.map(i => st.bodies[i].name), H.name, H.pos.length, H.rho, Bd.name, Bd.pos.length, st.axis.p.map(r6), st.axis.d.map(r6), S.band?.w?.map(r6), S.target?.planes[0].U.map(r6), am?.rho, st.bal.gen.cell, genTol(S).tol]);
-}
-function genTol(S) { return st.bal.gen.tol > 0 ? { tol: st.bal.gen.tol, how: 'typed' } : genDefaultTol(st.bal.tol, st.bal.rpm, S.H?.m, S.target?.planes[0].mag || 0); }
-function renderGen(S, sp) {
-  const hi = S.hi, Bd = st.bodies[hi.boundary], B = st.bal.band;
-  $('#bandmode').value = B.mode; $('#bandface').hidden = B.mode !== 'face'; $('#bandtyped').hidden = B.mode !== 'typed';
-  if (document.activeElement?.id !== 'bandt') $('#bandt').value = B.thick ?? ''; if (document.activeElement?.id !== 'band0') $('#band0').value = B.start ?? ''; if (document.activeElement?.id !== 'band1') $('#band1').value = B.end ?? '';
-  if (document.activeElement?.id !== 'gencell') $('#gencell').value = st.bal.gen.cell ?? ''; if (document.activeElement?.id !== 'gentol') $('#gentol').value = st.bal.gen.tol ?? '';
-  const band = S.band || bandNow(null, null);
-  if (band.error) { bandmsg(band.error, B.mode !== 'auto' || !!S.hub); view.setBand(null); }
-  else {
-    bandmsg(`band w ${fmt(band.w[0], 5)} … ${fmt(band.w[1], 5)} mm (${fmt(band.w[1] - band.w[0], 5)} mm thick) · ${band.how}${band.warn ? ' — ⚠ ' + band.warn : ''}`, !!band.warn);
-    const ref = Bd || S.hub; view.setBand(ref ? axisFrame() : null, band.w[0], band.w[1], ref ? radialMax(ref) * 1.03 : 0);
-  }
-  const T = S.target?.planes[0];
-  $('#gendef').textContent = S.hub && Bd ? `default cell ${fmt(defaultCell(bbDiag(Bd)), 3)} mm · leftover tolerance ${fmt(genTol(S).tol, 4)} g·mm (${genTol(S).how})${T ? ` · needed ${fmt(T.mag, 5)} g·mm at ${ang(T.ang)}` : ''}${S.unc && genTol(S).tol < S.unc.base ? ` · ⚠ the tolerance is below the input uncertainty ± ${fmt(S.unc.base, 3)} g·mm (rotor + load): the verdict will be "can't resolve" — loosen it or use a finer mesh` : ''}` : 'set a Rotor and one Boundary to generate';
-  const g = genBody(); $('#genremove').hidden = !g; $('#genexp').hidden = !g; $('#exphubl').hidden = $('#expfmt').value !== 'step';
-  const el = $('#genout'); if (!g && !st.gen?.needsRegenerate) { el.innerHTML = ''; return; }
-  if (!g) { el.innerHTML = `<p class="flag">⚠ ${esc(st.gen.note || 'regenerate the counterweight')}</p>`; return; }
-  const r = st.gen?.meta || {}, v = st.gen?.verify || null, mom = bodyMoments(g), Sg = staticOf(mom, st.axis), pin = S.pin, d = derive(g.vol);
-  // M10 / L13: leftover ± input uncertainty and the tolerance from the CURRENT inputs (never the stored summary)
-  const left = S.target ? vec([S.base.U[0] + Sg.U[0], S.base.U[1] + Sg.U[1]]) : null, tol = genTol(S).tol, U = S.unc ? S.unc.base + momentUnc(mom.m, Sg.mag, g.unc) : 0;
-  const rel = pin ? ((Sg.ang - pin.ang) % 360 + 360) % 360 : null, stale = st.gen?.key && st.gen.key !== genKey(S);
-  // M11 / L14: containment and hub contact are part of the verdict; on a restored piece they are re-measured (verify)
-  const ctn = v ? (v.pending ? null : v.contained) : r.contained ?? null, nOut = v && !v.pending ? v.nOut : r.outsideBoundary, nCross = v && !v.pending ? v.crossings : r.crossBoundary;
-  const maxOut = v && !v.pending ? v.maxOut : r.maxOut, cTol = v && !v.pending ? v.tol : r.checkTol, hubN = v && !v.pending ? v.hubVertices : r.hubVertices, hubMin = v && !v.pending ? v.hubMin : r.hubGap;
-  const touch = hubN > 0, why = ctn === false ? `outside the Boundary (${nOut} vertices outside, ${nCross ?? '?'} edges cross; max protrusion ${fmt(maxOut || 0, 3)} mm)` : !touch && ctn != null ? 'does not touch the rotor' : '';
-  const vd = left ? verdictU(left.mag, U, tol) : null, verdictTxt = !left ? '' : ctn == null ? '<span class="hint" id="genverdict" data-v="pending">verifying containment…</span>' : verdictHtml(why ? 'fail' : vd, left.mag, U, tol, 'genverdict', why, S.unc);
-  const cline = ctn == null ? '<span class="hint">containment: verifying…</span>' : ctn ? `<span class="verdict pass" id="gencontain">inside</span> the Boundary (Check-containment test, tol ${fmt(cTol, 3)} mm: ${esc(nOut)} vertices outside, ${esc(nCross ?? 0)} edges cross; measured max protrusion ${fmt(maxOut || 0, 3)} mm)`
-    : `<span class="verdict fail" id="gencontain">outside</span> <span class="flag">the Boundary: ${esc(nOut)} vertices outside, ${esc(nCross ?? '?')} edges cross, measured max protrusion ${fmt(maxOut || 0, 3)} mm (tol ${fmt(cTol, 3)} mm) — marked red in the view</span>`;
-  // L16: "touches" only for a gap at the numerical level (≤ 0.001 cell); otherwise the L14 rule says "seated within the
-  // contact tolerance" and the measured gap is shown
-  const cT = (v && !v.pending ? v.contactTol : r.contactTol) || 0, cellNow = r.cell || st.bal.gen.cell || 1;
-  const hline = hubN == null ? '' : touch ? (hubMin <= 1e-3 * cellNow ? `<span id="genhub">touches the rotor</span> (${esc(hubN)} vertices within ${fmt(cT, 3)} mm of the rotor mesh; closest ${fmt(hubMin || 0, 3)} mm)` : `<span id="genhub">seated on the rotor within the contact tolerance</span>: measured gap ${fmt(hubMin || 0, 3)} mm ≤ ${fmt(cT, 3)} mm (rotor mesh deflection + margin, at most 0.1 cell; ${esc(hubN)} vertices within it) — not touching the rotor mesh exactly`) : `<span class="flag">does not touch the rotor: closest ${hubMin == null ? '> 2 cells' : fmt(hubMin, 3) + ' mm'}</span>`;
-  el.innerHTML = `${stale ? '<p class="flag" id="genstale">⚠ inputs changed since generation (rotor, boundary, axis, band, load, material, cell or tolerance) — regenerate</p>' : ''}
-    <table><tr><td>Piece <i>${esc(g.name)}</i></td><td>mass <b id="genmass">${fmt(mom.m, 5)}</b> g</td><td>volume ${fmt(d.m, 6)} mm³</td></tr>
-    <tr><td>CG (world)</td><td colspan="2">${d.c.map(v => fmt(v, 5)).join(', ')} mm · offset ${fmt(Sg.offset, 5)} mm</td></tr>
-    <tr><td>m·r</td><td>${fmt(Sg.mag, 5)} g·mm at ${ang(Sg.ang)}</td><td>${rel != null ? `<b id="genrel">${fmt(rel, 2)}°</b> from the pin` : 'no pin'}</td></tr>
-    <tr><td>Leftover (rotor + load + piece)</td><td><span id="genleft">${left ? fmt(left.mag, 5) : '—'}</span> <span id="genleftu">± ${fmt(U, 3)}</span> g·mm${left ? ' at ' + ang(left.ang) : ''}</td><td>tol ${fmt(tol, 4)} g·mm</td></tr></table>
-    <div>${verdictTxt}</div> ${r.goal === 'minimal' && !stale ? `<div class="hint" id="gengoal">The input uncertainty ± ${fmt(r.unc, 3)} g·mm is not below the tolerance ${fmt(r.tol, 4)} g·mm, so no piece can PASS; the generator minimised the leftover |R| instead (it stops at |R| + U ≤ tol when that is reachable).</div>` : ''}
-    <div>${cline}</div>
-    <div class="hint">± = input uncertainty: rotor ${S.unc ? hubUncTxt(S.unc) : fmt(0, 3)} + load ${fmt(S.unc?.load || 0, 3)} g·mm from the bodies' mass-property ± (the piece's own mesh is exact).</div>
-    <div class="hint">${r.cells ? `${esc(r.cells)} cells of ${fmt(r.cell, 3)} × ${fmt(r.cell, 3)} × ${fmt(r.cellW, 3)} mm · ${esc(r.iterations)} mesh iteration${r.iterations === 1 ? '' : 's'} · ${esc(r.tris)} triangles · ${esc(r.components)} piece${r.components === 1 ? '' : 's'}${r.open ? `, ${esc(r.open)} open edges` : ', closed'} · ` : 'restored from the session (containment and rotor contact re-measured) · '}${hline}${r.cells ? ` · inside rotor ${esc(r.insideHub)}, outside band ${esc(r.outsideBand)} · ${esc(r.inset || 0)} vertices inset by ${fmt(r.margin || 0, 3)} mm, ${esc(r.split || 0)} edges split · ${fmt(r.ms / 1000, 3)} s` : ''}${r.notes?.length ? ' · ' + esc(r.notes.join('; ')) : ''}</div>
-    <div class="hint">The piece is a Counterweight in check mode above and a row in the body table. Export it below (STL or faceted STEP, mm, model coordinates).</div>`;
-}
-let gjob = null;
-const dropQueuedGen = () => { if (gjob?.queued) { gjob = null; $('#gjob').hidden = true; $('#gen').disabled = false; } };
-// L14 contact, M11 margin and the Check-containment tolerance (same as runContain). Hub contact is judged within the
-// hub mesh deflection plus 1.5 × the margin (where the hub meets the Boundary the contact vertices are inset by the
-// margin), capped at a tenth of the cell — not the old fixed 0.5 mm.
-const genTols = (H, Bd, cell) => { const margin = Math.max(Bd.mesh?.deflection || 0, 1e-3 * cell); return {
-  contactTol: Math.max(1e-6 * bbDiag(Bd), 1e-3 * cell, Math.min((H.mesh?.deflection || 0) + 1.5 * margin, 0.1 * cell)),
-  margin, checkTol: containTol(bbDiag(Bd), [Bd.mesh?.deflection || 0]) }; };
-const xfer = b => ({ pos: b.pos.slice(), idx: b.idx.slice() }); // copies whose buffers are transferred (no structured clone)
-function runGen() {
-  const S = balanceState(), msg = (m, bad) => { $('#genmsg').textContent = m; $('#genmsg').className = 'hint' + (bad ? ' bad' : ''); };
-  if (!S.hub) return msg('set the Rotor first', true);
-  // L24 (0.2.0-alpha.7): a Generate queued behind the fine hub re-mesh shows the generator card, and its Cancel drops the
-  // queued run (the re-mesh carries on). Cancelling the re-mesh or choosing Fast starts the queued run on the import mesh.
-  if (hjob) {
-    if (gjob && !gjob.queued) return msg('the generator is already running', true);
-    hjob.thenGen = true; if (gjob) return;
-    gjob = { queued: true, cancel: () => { if (hjob) hjob.thenGen = false; dropQueuedGen(); msg('generation cancelled (it was waiting for the fine rotor mesh, which carries on)'); } };
-    $('#gjob').hidden = false; $('#gen').disabled = true; $('#gprog').value = 0; $('#gjobmsg').textContent = 'Generator: waiting for the fine rotor mesh…';
-    return msg('waiting for the fine rotor mesh — the generator starts when it finishes (Cancel here drops this run; Cancel on the re-mesh or Rotor mesh: Fast starts it now on the import mesh)');
-  }
-  if (S.hi.boundary < 0) return msg('set one body as Boundary first', true);
-  if (S.band.error) return msg('axial band: ' + S.band.error, true);
-  const am = addedMaterial(st.bal.added, S.hub); if (!am) return msg('choose the added material (or type its density)', true);
-  const T = S.target.planes[0]; if (!(T.mag > 0)) return msg('nothing to balance: rotor + load imbalance is zero', true);
-  if (gjob) return msg('the generator is already running', true);
-  const H = S.hub, Bd = st.bodies[S.hi.boundary], tol = genTol(S).tol, key = genKey(S), cell = st.bal.gen.cell || defaultCell(bbDiag(Bd));
-  const w = new Worker(new URL('./gen-worker.js', import.meta.url), { type: 'module' }), t0 = performance.now(); let stage = 'Starting', frac = 0, done = false;
-  const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); gjob = null; $('#gjob').hidden = true; $('#gen').disabled = false; };
-  const tick = setInterval(() => { $('#gjobmsg').textContent = `Generator: ${stage}… ${((performance.now() - t0) / 1000).toFixed(0)} s`; $('#gprog').value = frac; }, 200);
-  gjob = { cancel: () => { finish(); msg('generation cancelled'); } }; $('#gjob').hidden = false; $('#gen').disabled = true; msg('');
-  w.onmessage = ({ data: d }) => {
-    if (d.type === 'progress') { stage = d.stage; frac = d.frac; }
-    else if (d.type === 'error') { finish(); msg('generator: ' + d.message, true); }
-    else if (d.type === 'done') {
-      finish(); const r = d.result, { pos, idx, vol, outPts, ...meta } = r; meta.tris = idx.length / 3; delete meta.frame;
-      const g = st.bodies.findIndex(x => x.generated); if (g >= 0) { st.bodies.splice(g, 1); st.sels = st.sels.filter(j => j !== g); }
-      const b = { name: uniqueGenName(), stepName: '(generated)', product: '', pos, idx, pos32: d.view.pos32, nrm: d.view.nrm, vol, rho: am.rho, sign: 1, on: true, src: 'generated', mat: materialId(am.rho), role: 'cw', generated: true, faces: [] };
-      st.bodies.push(b); st.gen = { key, meta, needsRegenerate: false }; st.check = null;
-      view.setOutside(meta.contained ? null : Array.from(outPts)); if (g >= 0) view.removeBody(g); view.setBody(st.bodies.length - 1, b); view.setRoles(viewRoles()); view.select(st.sels);
-      // L15: the DOM refresh is yielded to the next frame so the worker's result attaches without a long task
-      requestAnimationFrame(() => { renderBodies(); renderBalanceInputs(); update(); });
-      msg(`generated in ${((performance.now() - t0) / 1000).toFixed(1)} s${r.capped ? ' — ⚠ the allowed region is too small for a full correction' : ''}${meta.contained ? '' : ' — ⚠ the piece is not inside the Boundary'}`, r.capped || !meta.contained);
-    }
-  };
-  w.onerror = e => { e.preventDefault?.(); finish(); msg('generator worker failed: ' + (e.message || 'out of memory?'), true); };
-  const bd = xfer(Bd), hb = xfer(H);
-  w.postMessage({ boundary: bd, hub: hb, axis: { p: st.axis.p, d: st.axis.d }, band: S.band.w, target: T.U, rho: am.rho, cell, tol, unc: S.unc?.base || 0, ...genTols(H, Bd, cell) }, [bd.pos.buffer, bd.idx.buffer, hb.pos.buffer, hb.idx.buffer]);
-}
-// L13: a restored piece's containment and hub contact are re-measured in the worker (same functions), never trusted
-function verifyGen() {
-  const S = balanceState(), g = genBody(), Bd = st.bodies[S.hi?.boundary];
-  if (!g || !S.hub || !Bd) { if (st.gen) st.gen.verify = { pending: false, contained: null }; return; }
-  const cell = st.gen?.meta?.cell > 0 ? st.gen.meta.cell : defaultCell(bbDiag(Bd)), t = genTols(S.hub, Bd, cell), w = new Worker(new URL('./gen-worker.js', import.meta.url), { type: 'module' });
-  st.gen.verify = { pending: true }; const me = st.gen;
-  w.onmessage = ({ data: d }) => {
-    if (d.type === 'progress') return; w.terminate(); if (st.gen !== me) return;
-    if (d.type === 'verified') { me.verify = { pending: false, ...d.verify }; view.setOutside(d.verify.contained ? null : Array.from(d.verify.outPts)); }
-    else me.verify = { pending: false, contained: null, error: d.message };
-    update();
-  };
-  w.onerror = e => { e.preventDefault?.(); w.terminate(); if (st.gen === me) { me.verify = { pending: false, contained: null, error: 'worker failed' }; update(); } };
-  const bd = xfer(Bd), hb = xfer(S.hub), pc = xfer(g);
-  w.postMessage({ verify: { boundary: bd, hub: hb, pos: pc.pos, idx: pc.idx, tol: t.checkTol, contactTol: t.contactTol } }, [bd.pos.buffer, bd.idx.buffer, hb.pos.buffer, hb.idx.buffer, pc.pos.buffer, pc.idx.buffer]);
-}
-// ---------- export of the generated piece (0.2.0-alpha.5): worker, Cancel, blob-URL download ----------
-let xjob = null;
-function exportGen() {
-  const g = genBody(), msg = (m, bad) => { $('#expmsg').textContent = m; $('#expmsg').className = 'hint' + (bad ? ' bad' : ''); };
-  if (!g) return msg('generate a counterweight first', true); if (xjob) return msg('an export is already running', true);
-  const kind = $('#expfmt').value, hub = kind === 'step' && $('#exphub').checked ? balanceState().hub : null, nm = safeName(g.name, 'counterweight');
-  const bodies = [{ name: nm, pos: Float64Array.from(g.pos), idx: Uint32Array.from(g.idx), rho: g.rho }];
-  if (hub) bodies.unshift({ name: safeName(hub.name, 'hub'), pos: Float64Array.from(hub.pos), idx: Uint32Array.from(hub.idx), rho: hub.rho });
-  const file = kind === 'step' ? `${hub ? safeName(hub.name, 'hub') + '+' : ''}${nm}.stp` : `${nm}${kind === 'stla' ? '_ascii' : ''}.stl`;
-  const w = new Worker(new URL('./export-worker.js', import.meta.url), { type: 'module' }), t0 = performance.now(); let frac = 0, done = false;
-  const finish = () => { if (done) return; done = true; clearInterval(tick); w.terminate(); xjob = null; $('#xjob').hidden = true; $('#genexport').disabled = false; };
-  const tick = setInterval(() => { $('#xjobmsg').textContent = `Exporting ${file}… ${((performance.now() - t0) / 1000).toFixed(0)} s`; $('#xprog').value = frac; }, 200);
-  xjob = { cancel: () => { finish(); msg('export cancelled'); } }; $('#xjob').hidden = false; $('#genexport').disabled = true; msg('');
-  w.onmessage = ({ data: d }) => {
-    if (d.type === 'progress') frac = d.frac;
-    else if (d.type === 'error') { finish(); msg('export: ' + d.message, true); }
-    else if (d.type === 'done') {
-      finish(); const size = typeof d.data === 'string' ? d.data.length : d.data.byteLength;
-      save(file, d.data, kind === 'step' ? 'application/step' : 'model/stl'); st.lastExport = { file, size, kind };
-      const ref = (d.report || []).filter(r => !r.solid);
-      msg(`exported ${file} (${(size / 1024).toFixed(0)} kB${hub ? ', rotor + piece as separate bodies' : ''}${(d.report || []).filter(r => r.solid).length ? ', ' + d.report.filter(r => r.solid).map(r => r.name).join(' + ') + ' as closed solids' : ''}${d.skipped ? `, ${d.skipped} zero-area facets left out` : ''})${ref.map(r => ` — the rotor mesh could not be closed (${r.reason}), so it is written as a reference surface (${r.name}, an open shell), not a solid`).join('')}`, ref.length > 0);
-    }
-  };
-  w.onerror = e => { e.preventDefault?.(); finish(); msg('export worker failed: ' + (e.message || 'out of memory?'), true); };
-  w.postMessage({ kind, bodies, name: hub ? 'hub_and_counterweight' : nm, solidOnly: [nm] });
-}
-const uniqueGenName = () => { let n = 'Generated CW', k = 2; while (st.bodies.some(b => b.name === n)) n = `Generated CW ${k++}`; return n; };
-function dropGenerated() { const i = st.bodies.findIndex(b => b.generated); if (i < 0) return false; st.bodies.splice(i, 1); st.sels = st.sels.filter(j => j !== i).map(j => j > i ? j - 1 : j); st.sel = st.sels.at(-1) ?? -1; st.gen = null; return true; }
-function removeGenerated() { const i = st.bodies.findIndex(b => b.generated); if (i < 0) return; dropGenerated(); st.check = null; view.setOutside(null); view.removeBody(i); view.setRoles(viewRoles()); view.select(st.sels); renderBodies(); renderBalanceInputs(); update(); $('#genmsg').textContent = 'generated piece removed'; }
-function genSession() { const g = genBody(); if (!g) return st.gen?.needsRegenerate ? { needsRegenerate: true, meta: st.gen.meta, note: st.gen.note } : null; return packGenerated(g, { ...(st.gen?.meta || {}), key: st.gen?.key || null }); }
-// L12 / L13: staged (no state change); the piece's verdict, tolerance, containment and hub contact are recomputed
-function stageGenerated(j) {
-  const g = unpackGenerated(j), cards = []; if (!g) return { gen: null, body: null, cards };
-  if (g.bad) cards.push(['warn', `Session: ${g.bad} invalid generated-piece field${g.bad > 1 ? 's' : ''} ignored.`]);
-  if (g.needsRegenerate) { cards.push(['warn', `Session: ${esc(g.note)}.`]); return { gen: { needsRegenerate: true, meta: g.meta, note: g.note }, body: null, cards }; }
-  const meta = { ...g.meta }; for (const k of ['tol', 'goal', 'unc', 'stopTol', 'contained', 'outsideBoundary', 'crossBoundary', 'insideHub', 'hubVertices', 'hubGap', 'contactTol', 'maxOut', 'dipBoundary', 'checkTol']) delete meta[k];
-  const body = { name: g.name, stepName: '(generated)', product: '', pos: g.pos, idx: g.idx, vol: meshMoments(g.pos, g.idx), rho: g.rho, sign: 1, on: g.on, src: 'generated', mat: g.mat ?? materialId(g.rho), role: 'cw', generated: true, faces: [] };
-  return { gen: { key: g.meta?.key || null, meta, needsRegenerate: false, verify: { pending: true } }, body, cards };
 }
 // ---------- per-body table for comparison with NX Measure Bodies ----------
 // Volume to 0.001 mm³ (and ≥ 7 significant figures), mass g, density g/cc, CG from the model origin to 0.0001 mm.
@@ -1158,7 +939,7 @@ const f4 = v => { const t = v.toFixed(4); return /^-0\.0+$/.test(t) ? t.slice(1)
 function nxRows() {
   return st.bodies.map(b => {
     const d = derive(b.vol), m = bmass(b), u = b.unc, low = u?.low ? '≥' : '';
-    return [b.name, b.stepName ?? '', ROLES.find(r => r.id === roleOf(b)).label, sig(d.m, 3), sig(m, 4), (b.rho / 1000).toFixed(5), ...d.c.map(f4),
+    return [b.name, b.stepName ?? '', roleLabel(roleOf(b)), sig(d.m, 3), sig(m, 4), (b.rho / 1000).toFixed(5), ...d.c.map(f4),
       u ? low + (u.dV * d.m).toPrecision(2) : '', u ? low + u.dc.toPrecision(2) : '', b.mesh ? `${b.mesh.tris} tris, defl ${b.mesh.deflection.toPrecision(2)} mm${b.mesh.coarsened ? ', coarsened' : ''}` : ''];
   });
 }
@@ -1193,7 +974,7 @@ function exportAs(kind) {
   save('balance-session.json', JSON.stringify({ app: 'rotating-assembly-balancer', version: VERSION, bodyVisibility: 'display', units: { length: 'mm', mass: 'g', density: 'kg/m3' },
     axis: axisJson(axisNames(fr)), bodies: st.bodies.filter(b => !b.generated).map((b, i) => ({ ...bodyRef(b, i), on: b.on, rho: b.rho, src: b.src, removal: b.sign < 0, mass: bmass(b), role: roleOf(b), mat: b.mat ?? materialId(b.rho), group: b.group || '', ...(b.known ? { known: b.known } : {}) })),
     list: listSession(), cgRef: st.cgRef,
-    balance: exportBalance(st.bal, st.bodies), generated: genSession(), rotor: exportRotor(st.rot),
+    balance: exportBalance(st.bal, st.bodies), generated: null, rotor: exportRotor(st.rot),
     tools: st.tools.map(t => ({ ...t, removal: t.sign < 0 })), residual: resJson(r1, axisNames(fr)), assemblyCG: assemblyCGJson, optimisation: st.last }, null, 1), 'application/json');
 }
 // 0.2.0-alpha.10: the manual list order (indices into bodies[]), group known masses and the removed parts (so a reload of
@@ -1226,7 +1007,7 @@ function stageSession(j) {
   const out = restoreSession(j, bodies), rb = restoreBalance(j.balance, bodies);
   const man = list.order.map(si => bodies[out.densMatch.map[si]]).filter(Boolean), groupKnown = list.groups;
   for (const b of bodies) b.mat ??= materialId(b.rho);
-  const gen = stageGenerated(j.generated), rot = restoreRotor(j.rotor);
+  const gen = { gen: null, body: null, cards: j.generated ? [['warn', 'Session: the generated piece from the older single-counterweight path is no longer used and was not restored (use Rotor balance).']] : [] }, rot = restoreRotor(j.rotor);
   const ax = j.axis && typeof j.axis === 'object' ? j.axis : {}, a = makeAxis(ax.point || ax.origin || [0, 0, 0], ax.direction || (Array.isArray(ax.R) ? ax.R.slice(6, 9) : null) || [0, 0, 1]); // 0.1.x sessions: origin + R
   const src = typeof (ax.source ?? ax.choice) === 'string' ? (ax.source ?? ax.choice) : '';
   return { tools, badTools, bodies, out, rb, gen, rot, a, src, hasCG: !!out.cg, densStale: out.densMatch.stale && (Array.isArray(j.bodies) ? j.bodies.length : 0), man, groupKnown, removed, removedRefs, cgRef, badList: badList + badRef };
@@ -1241,6 +1022,7 @@ function commitSession(S) {
   for (let i = 0; i < st.bodies.length; i++) { if (!st.bodies[i].group) delete st.bodies[i].group; view.showBody(i, st.bodies[i].on !== false); }
   if (S.rot.bad) card('warn', `Session: ${S.rot.bad} invalid rotor-balance field${S.rot.bad > 1 ? 's' : ''} ignored.`);
   if (S.badTools) card('warn', `Session: ${S.badTools} invalid tool field${S.badTools > 1 ? 's' : ''} ignored.`);
+  const nb = st.bodies.filter(b => !b.generated && !roleOf(b)).length; if (nb) card('info quiet', `Session: ${nb} bod${nb > 1 ? 'ies have' : 'y has'} no role yet (the Part and Boundary roles were removed); give ${nb > 1 ? 'them' : 'it'} a role in the parts list.`);
   const notes = [...(S.out.roleNotes || []), ...S.rb.notes]; if (notes.length) card('warn', `Session: ${esc(notes.join('; '))}.`);
   for (const [k, h] of S.gen.cards) card(k, h);
   renderBalanceInputs();
@@ -1256,7 +1038,6 @@ function commitSession(S) {
     renderCG();
   }
   status('Session loaded');
-  if (st.gen && !st.gen.needsRegenerate && genBody()) verifyGen();
 }
 
 const drop = $('#drop');
@@ -1265,9 +1046,109 @@ const drop = $('#drop');
 // 0.2.0-alpha.10: a parts-list row drag is not a file drop
 document.addEventListener('drop', e => { if (rowDrag || !e.dataTransfer?.files?.length) { rowDrag = null; clearDropMarks(); return; } loadFiles([...e.dataTransfer.files]).catch(err => status('Error: ' + err.message)); });
 $('#file').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; loadFiles(files).catch(err => status('Error: ' + err.message)); }); // cleared so the same file can be added again
+
+// ---------- 0.2.0-alpha.11: material popups (Custom… density, Known mass… kg / lb) ----------
+// target: { rows: [body index…] } (one row, or the whole multi-selection) or { grp: name }. Material choices, custom
+// densities and known masses are list edits (Undo / Redo); they replace the density box and the known-mass bar.
+let matPop = null;
+function matTargets(i) { return st.sels.length > 1 && st.sels.includes(i) ? st.sels.filter(j => st.bodies[j] && !st.bodies[j].generated && (massRole(roleOf(st.bodies[j])) || !roleOf(st.bodies[j]))) : [i]; }
+const tgtLabel = t => t.grp ? `group ${t.grp}` : t.rows.length === 1 ? st.bodies[t.rows[0]].name : `${t.rows.length} selected parts`;
+const tgtBodies = t => t.grp ? groupMembers(t.grp).map(i => st.bodies[i]).filter(b => !REGION.has(roleOf(b)) && roleOf(b) !== 'ignore') : t.rows.map(i => st.bodies[i]);
+function applyMat(t, id, rho) {
+  const bs = tgtBodies(t); if (!bs.length) return status(`${tgtLabel(t)}: no bodies with mass`);
+  const label = id === CUSTOM ? `density ${fmt(rho, 6)} kg/m³ for ${tgtLabel(t)}` : `${preset(id)?.name} for ${tgtLabel(t)}`;
+  edit(label, () => { for (const b of bs) { dropKnownFor(b); applyMaterial(b, id, rho); } applyKnown(); });
+  renderBodies(); renderBalanceInputs(); touchCG(); update(); status(label.charAt(0).toUpperCase() + label.slice(1));
+}
+function setKnownFor(t, k) {
+  let notes = [];
+  if (t.grp) {
+    if (k && !tgtBodies(t).length) return status(`Group ${t.grp} has no material bodies (only clearance spaces)`);
+    edit(k ? `known mass ${knownText(k)} for ${t.grp}` : `clear known mass of ${t.grp}`, () => {
+      const gk = { ...st.groupKnown }; if (k) gk[t.grp] = { known: k }; else delete gk[t.grp]; st.groupKnown = gk;
+      if (!k) for (const i of groupMembers(t.grp)) { const b = st.bodies[i]; if (b.src === 'known mass' && !b.known) b.src = 'user'; }
+      notes = applyKnown();
+    });
+  } else {
+    const b = st.bodies[t.rows[0]];
+    if (k && (b.sign < 0 || REGION.has(roleOf(b)))) return status(`${b.name} is ${b.sign < 0 ? 'a removal body' : 'a clearance space'} — a known mass applies to material parts`);
+    edit(k ? `known mass ${knownText(k)} for ${b.name}` : `clear known mass of ${b.name}`, () => { if (k) b.known = k; else { delete b.known; if (b.src === 'known mass') b.src = 'user'; } notes = applyKnown(); });
+  }
+  renderBodies(); renderBalanceInputs(); touchCG(); update();
+  if (notes.length) card('warn', `Known mass: ${esc(notes.join('; '))}.`);
+  const tb = tgtBodies(t), rb = (t.grp && tb.find(b => !b.known)) || tb[0];
+  status(!k ? `Known mass cleared for ${tgtLabel(t)} (densities stay as they are until you change them)` : `Known mass ${knownText(k)} for ${tgtLabel(t)}: ${t.grp ? 'average density' : 'density'} ${fmt(rb.rho, 5)} kg/m³ · mass now ${fmt(tb.reduce((a, b) => a + bmass(b), 0))} g`);
+}
+function closeMatPop(back = true) { if (!matPop) return false; const p = matPop; matPop = null; $('#matpop').hidden = true; if (back) renderBodies(); return true; }
+function openMatPop(kind, t, anchor) {
+  closeMatPop(false); ui?.closePop?.();
+  const el = $('#matpop'), name = esc(tgtLabel(t)), bs = tgtBodies(t);
+  if (kind === 'custom') {
+    const rho = bs[0]?.mat === CUSTOM ? bs[0].rho : '';
+    el.innerHTML = `<h4>Custom density <small>${name}</small><button class="x" data-mpclose title="Close">×</button></h4><div class="row"><input id="mpval" type="number" step="any" min="0" value="${esc(rho)}" placeholder="density" aria-label="Density"><select id="mpunit" aria-label="Density unit"><option value="kgm3">kg/m³</option><option value="gcc">g/cc</option></select></div><div class="hint" id="mpmsg">${bs.length > 1 ? `Applies to ${bs.length} bodies.` : 'Steel is 7850 kg/m³ (7.85 g/cc).'}</div><div class="btns"><button data-mpclose>Cancel</button><button id="mpok" class="primary">Set density</button></div>`;
+  } else {
+    const k = t.grp ? st.groupKnown[t.grp]?.known : st.bodies[t.rows[0]].known;
+    el.innerHTML = `<h4>Known mass <small>${name}</small><button class="x" data-mpclose title="Close">×</button></h4><div class="row"><input id="mpval" type="number" step="any" min="0" value="${k ? esc(k.value) : ''}" placeholder="mass" aria-label="Known mass"><select id="mpunit" aria-label="Mass unit"><option value="kg" ${k?.unit === 'lb' ? '' : 'selected'}>kg</option><option value="lb" ${k?.unit === 'lb' ? 'selected' : ''}>lb</option></select></div><div class="hint" id="mpmsg">${t.grp ? 'The measured mass of the whole group; it gets one average density.' : 'The measured mass of this part; its density is set from it.'}</div><div class="btns">${k ? '<button id="mpclear" class="danger">Clear</button><span class="grow"></span>' : ''}<button data-mpclose>Cancel</button><button id="mpok" class="primary">Set mass</button></div>`;
+  }
+  matPop = { kind, t }; el.hidden = false; anchor.scrollIntoView?.({ block: 'nearest' });
+  const r = anchor.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
+  let x = Math.max(8, Math.min(r.left, innerWidth - w - 8)), y = r.bottom + 8; if (y + h > innerHeight - 8) y = r.top - h - 8; y = Math.max(8, Math.min(y, innerHeight - h - 8));
+  el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.setProperty('--cx', Math.max(8, Math.min(w - 18, r.left + r.width / 2 - x - 5)) + 'px');
+  const v = $('#mpval'); v.focus(); v.select();
+}
+function matPopOK() {
+  if (!matPop) return; const { kind, t } = matPop, v = +$('#mpval').value, u = $('#mpunit').value, msg = m => { $('#mpmsg').textContent = m; $('#mpmsg').className = 'hint bad'; };
+  if (kind === 'custom') { const rho = u === 'gcc' ? v * 1000 : v; if (!validRho(rho)) return msg('Enter a positive density'); closeMatPop(false); applyMat(t, CUSTOM, rho); }
+  else { const k = cleanKnown({ value: v, unit: u }); if (!k) return msg('Enter a positive mass (kg or lb)'); closeMatPop(false); setKnownFor(t, k); }
+}
+$('#matpop').addEventListener('click', e => { if (e.target.closest('[data-mpclose]')) return closeMatPop(); if (e.target.id === 'mpok') return matPopOK(); if (e.target.id === 'mpclear') { const t = matPop.t; closeMatPop(false); setKnownFor(t, null); } });
+$('#matpop').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); matPopOK(); } else if (e.key === 'Escape') { e.preventDefault(); closeMatPop(); } });
+document.addEventListener('pointerdown', e => { if (matPop && !e.target.closest('#matpop') && !e.target.closest('select[data-mat], select[data-gmat]')) closeMatPop(); });
+// a material dropdown changed (a row, the multi-selection it belongs to, or a group)
+function matChange(el) {
+  const v = el.value, t = el.dataset.gmat != null ? { grp: el.dataset.gmat } : { rows: matTargets(+el.dataset.mat) };
+  if (v === 'custom-edit') return openMatPop('custom', t, el);
+  if (v === 'known-edit') { if (!t.grp && t.rows.length > 1) t.rows = [+el.dataset.mat]; return openMatPop('known', t, el); }
+  if (v === CUSTOM || v === KNOWN || !preset(v)) return renderBodies();
+  applyMat(t, v);
+}
+// ---------- 0.2.0-alpha.11: remove / rename from the "i" menu ----------
+const removeRows = list => removeParts(list);
+// ---------- 0.2.0-alpha.11: parts list height (drag the handle; remembered) ----------
+{
+  const HSTORE = 'rab.partsHeight.v1', wrap = $('#partswrap'), grip = $('#partsgrip');
+  const setH = h => { h = Math.max(120, Math.min(Math.round(h), 4000)); wrap.style.height = h + 'px'; wrap.style.maxHeight = 'none'; try { localStorage.setItem(HSTORE, String(h)); } catch { } return h; };
+  try { const h = +localStorage.getItem(HSTORE); if (h >= 120) { wrap.style.height = h + 'px'; wrap.style.maxHeight = 'none'; } } catch { }
+  let drag = null;
+  grip.addEventListener('pointerdown', e => { if (e.button !== 0) return; e.preventDefault(); grip.setPointerCapture(e.pointerId); drag = { y: e.clientY, h: wrap.getBoundingClientRect().height }; grip.classList.add('on'); });
+  grip.addEventListener('pointermove', e => { if (drag) setH(drag.h + e.clientY - drag.y); });
+  const end = () => { if (!drag) return; drag = null; grip.classList.remove('on'); status(`Parts list height ${Math.round(wrap.getBoundingClientRect().height)} px (remembered)`); };
+  grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
+  grip.addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setH(wrap.getBoundingClientRect().height + (e.key === 'ArrowDown' ? 24 : -24)); } });
+}
+// ---------- 0.2.0-alpha.11: "How this works" (wording: src/help-text.js only) ----------
+function renderHelp() {
+  $('#howtitle').textContent = HOW_TITLE;
+  const sw = ids => ids.map(id => `<i class="sw role-${id}"></i>`).join('');
+  $('#howbody').innerHTML = `<ol class="howsteps">${HOW_STEPS.map(s => `<li>${esc(s)}</li>`).join('')}</ol><div class="howroles"><b>What belongs in each role</b><ul>${ROLE_HINT_ROWS.map(([l, ids, t]) => `<li data-hint="${ids.join(' ')}">${sw(ids)}<b>${esc(l)}:</b> ${esc(t)}</li>`).join('')}</ul></div>`;
+}
+renderHelp();
+$('#howbtn')?.addEventListener('click', e => { e.stopPropagation(); const d = $('#howto'); d.open = true; d.scrollIntoView({ block: 'start' }); });
+// ---------- 0.2.0-alpha.11: 3-D Select mode (box select) ----------
+// Click selects one body (Shift adds, Ctrl/⌘ removes); dragging a box selects every visible body it touches (Shift adds,
+// Ctrl/⌘ removes). The selection shows in the 3-D view and the list.
+function selectFromView(list, e, box) {
+  const add = e?.shiftKey, rem = e?.ctrlKey || e?.metaKey;
+  let next = add ? [...new Set([...st.sels, ...list])] : rem ? st.sels.filter(i => !list.includes(i)) : list.slice();
+  selectMany(next); renderGroupBtns();
+  if (next.length) document.querySelector(`#bodies tr[data-row="${next.at(-1)}"]`)?.scrollIntoView({ block: 'nearest' });
+  status(box ? `Box select: ${list.length} bod${list.length === 1 ? 'y' : 'ies'} touched · ${next.length} selected` : list.length ? `Selected ${next.length} bod${next.length === 1 ? 'y' : 'ies'}` : 'Nothing under the pointer');
+}
+view.onBoxSelect?.((list, e) => { if (!st.pick) selectFromView(list, e, true); });
+
 try { $('#view') && view.setDisplay && createViewbar($('#view'), view); } catch (e) { console.warn('viewer toolbar', e); }
 rotor = createRotor({ st, $, esc, fmt, view, status, pinNow, save, changed: () => { } });
-ui = createUI({ st, $, esc, fmt, bmass, roleOf, ROLES, derive, select, startPick, update, view, status, pct, openTxt, srcText, roleBadge, axisFrame, materialName, materialId, renderBodies, renderBalanceInputs, roleIndex, pinNow, setAxis, PRESET, runGen: () => $('#gen').click() });
+ui = createUI({ st, $, esc, fmt, bmass, roleOf, ROLES, derive, select, startPick, update, view, status, pct, openTxt, srcText, roleBadge, axisFrame, materialName, materialId, renderBodies, renderBalanceInputs, roleIndex, pinNow, setAxis, PRESET, setRoles: (list, role) => setRoles(list, role, list.length > 1 ? 'Selection' : st.bodies[list[0]]?.name ?? ''), startRename, removeRows, ungroupNamed: g => { selectMany(groupMembers(g)); ungroup(); }, groupMembers, closeMatPop, roleInfo, REGION, missingOf });
 renderAxis(); setAxis(st.axis, 'Z');
 renderBalanceInputs(); renderNX();
-window.rab = { safeName, st, view, nxTSV, balanceState, genKey, ui, rotor, parts: { moveRows, hist: () => hist.state(), edges: i => edgesOf(st.bodies[i]), snapHit } }; // rotor: 0.2.0-alpha.9 rotor balance // test hook (tools/ui-smoke.cjs)
+window.rab = { VERSION, safeName, st, view, nxTSV, balanceState, ui, rotor, parts: { moveRows, hist: () => hist.state(), edges: i => edgesOf(st.bodies[i]), snapHit, setRoles, applyMat, setKnownFor, selectMany, removeParts } }; // rotor: 0.2.0-alpha.9 rotor balance // test hook (tools/ui-smoke.cjs)

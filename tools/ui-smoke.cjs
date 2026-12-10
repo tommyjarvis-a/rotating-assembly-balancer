@@ -27,6 +27,7 @@ const TILT = { rx: 25, ry: -10, rz: 15 }, O = [5, -3, 8];
       if (h && near && rab.st.bodies[h.body].name === body && Math.hypot(...h.point.map((v, k) => v - q[k])) < 1) return { x: Math.round(x), y: Math.round(y) }; } return null; }, [body, pts])
       .then(r => r && p.evaluate(([x, y]) => ({ x, y, point: rab.view.pick(x, y).point }), [r.x, r.y]));
     const ring = (r, z, from = 0, to = 360) => { const o = []; for (let a = from; a < to; a += 10) o.push(world([r * Math.cos(a * Math.PI / 180), r * Math.sin(a * Math.PI / 180), z])); return o; };
+    const customRho = async (i, v) => { await p.selectOption(`#bodies tr[data-row="${i}"] select[data-mat]`, 'custom-edit'); await p.fill('#mpval', v); await p.selectOption('#mpunit', 'kgm3'); await p.click('#mpok'); await p.waitForTimeout(80); };
     try {
       await p.goto(url); await p.setInputFiles('#file', FIX);
       await p.waitForFunction(() => / bodies ·/.test(document.querySelector('#status').textContent), null, { timeout: 60000 });
@@ -58,7 +59,7 @@ const TILT = { rx: 25, ry: -10, rz: 15 }, O = [5, -3, 8];
       let h = await find('rotor', ring(30, 20)); await p.mouse.click(h.x, h.y); let s = await st();
       const rowSel = await p.evaluate(() => [...document.querySelectorAll('#bodies tr.sel')].map(r => +r.dataset.row));
       check('click body in view selects it + list row', s.sel === iRotor && rowSel.join() === String(iRotor), `sel ${s.sel} rows ${rowSel}`);
-      await p.click(`#bodies tr[data-row="${iShaft}"] td:nth-child(2)`); s = await st();
+      await p.click(`#bodies tr[data-row="${iShaft}"] .n`); s = await st();
       const hl = await p.evaluate(() => rab.view.highlighted());
       check('click list row selects body + highlights it in the view', s.sel === iShaft && hl.every((v, i) => v === (i === iShaft)), `sel ${s.sel} highlight ${hl}`);
       if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '-select.png' });
@@ -68,8 +69,8 @@ const TILT = { rx: 25, ry: -10, rz: 15 }, O = [5, -3, 8];
       await p.click('#calcg');
       const cgNone = await p.textContent('#cgout');
       check('Calculate CG with no selection shows a message', /No bodies selected/.test(cgNone) && !(await p.evaluate(() => rab.view.hasAssemblyCG())), cgNone);
-      await p.click(`#bodies tr[data-row="${iShaft}"] td:nth-child(2)`);
-      await p.click(`#bodies tr[data-row="${iRotor}"] td:nth-child(2)`, { modifiers: ['ControlOrMeta'] });
+      await p.click(`#bodies tr[data-row="${iShaft}"] .n`);
+      await p.click(`#bodies tr[data-row="${iRotor}"] .n`, { modifiers: ['ControlOrMeta'] });
       const sels = await p.evaluate(() => rab.st.sels.slice().sort((a, b) => a - b));
       check('Ctrl-click adds a second body to the selection', sels.join() === [iRotor, iShaft].sort((a, b) => a - b).join(), `sels ${sels}`);
       await p.click('#calcg');
@@ -105,20 +106,18 @@ const TILT = { rx: 25, ry: -10, rz: 15 }, O = [5, -3, 8];
       check('RGB origin arrows visible through / on top of the parts', rgb.red > 10 && rgb.green > 10 && rgb.blue > 10, JSON.stringify(rgb));
       if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '-cg.png' });
       // change selection → stale; numbers kept
-      await p.click(`#bodies tr[data-row="${names.indexOf('lump')}"] td:nth-child(2)`);
+      await p.click(`#bodies tr[data-row="${names.indexOf('lump')}"] .n`);
       const staleSel = await p.evaluate(() => ({ stale: document.querySelector('#cgout').classList.contains('stale'), tag: document.querySelector('#cgout .tag')?.textContent, x: document.querySelector('#cgx')?.textContent, label: document.querySelector('#cgmark')?.textContent }));
       check('selection change marks the CG result stale (values kept)', staleSel.stale && staleSel.tag === 'stale' && staleSel.x === cg.x && /stale/.test(staleSel.label || ''), JSON.stringify(staleSel));
       // recalculate, then change a density → stale
-      await p.click(`#bodies tr[data-row="${iShaft}"] td:nth-child(2)`);
-      await p.click(`#bodies tr[data-row="${iRotor}"] td:nth-child(2)`, { modifiers: ['ControlOrMeta'] });
+      await p.click(`#bodies tr[data-row="${iShaft}"] .n`);
+      await p.click(`#bodies tr[data-row="${iRotor}"] .n`, { modifiers: ['ControlOrMeta'] });
       await p.click('#calcg');
-      const prevRho = await p.inputValue(`#bodies input[data-rho="${iRotor}"]`);
-      await p.fill(`#bodies input[data-rho="${iRotor}"]`, '8000');
-      await p.dispatchEvent(`#bodies input[data-rho="${iRotor}"]`, 'input');
+      // alpha.11: the density box became the Material dropdown (Custom… opens a density popup); same check through it
+      await customRho(iRotor, '8000');
       const staleRho = await p.evaluate(() => document.querySelector('#cgout').classList.contains('stale'));
       check('density change marks the CG result stale', staleRho);
-      await p.fill(`#bodies input[data-rho="${iRotor}"]`, prevRho);
-      await p.dispatchEvent(`#bodies input[data-rho="${iRotor}"]`, 'input');
+      await p.click('#hundo'); await p.waitForTimeout(80);
       await p.click('#calcg');
       await p.keyboard.press('Escape'); // deselect so later pick tests still see sel === -1
       // --- typed axis
@@ -167,8 +166,8 @@ const TILT = { rx: 25, ry: -10, rz: 15 }, O = [5, -3, 8];
       // Esc after the earlier calc, and later picks, would otherwise leave the CG stale (H3).
       const namesNow = await p.evaluate(() => rab.st.bodies.map(b => b.name));
       const iS = namesNow.indexOf('shaft'), iR = namesNow.indexOf('rotor');
-      await p.click(`#bodies tr[data-row="${iS}"] td:nth-child(2)`);
-      await p.click(`#bodies tr[data-row="${iR}"] td:nth-child(2)`, { modifiers: ['ControlOrMeta'] });
+      await p.click(`#bodies tr[data-row="${iS}"] .n`);
+      await p.click(`#bodies tr[data-row="${iR}"] .n`, { modifiers: ['ControlOrMeta'] });
       await p.click('#calcg');
       // --- export + session reload (current, stale-after-density, legacy, other-file)
       const dl = async k => { const [d] = await Promise.all([p.waitForEvent('download'), p.click(`[data-exp="${k}"]`)]); return fs.readFileSync(await d.path(), 'utf8'); };
@@ -194,8 +193,7 @@ const TILT = { rx: 25, ry: -10, rz: 15 }, O = [5, -3, 8];
       const j2 = JSON.parse(await dl('json'));
       check('re-export after current restore keeps stale false', !!(j2.assemblyCG && j2.assemblyCG.stale === false && j2.assemblyCG.mass === cgJ.mass), JSON.stringify(j2.assemblyCG && { stale: j2.assemblyCG.stale, mass: j2.assemblyCG.mass }));
       // H3: density edit, export, same-file restore stays stale with numbers, density and selection kept
-      await p.fill(`#bodies input[data-rho="${iS}"]`, '2700');
-      await p.dispatchEvent(`#bodies input[data-rho="${iS}"]`, 'input');
+      await customRho(iS, '2700');
       check('density edit before export marks the CG stale', await p.evaluate(() => document.querySelector('#cgout').classList.contains('stale')));
       const jStale = JSON.parse(await dl('json')), csvStale = await dl('csv');
       const shaftRec = (jStale.bodies || []).find(b => b.name === 'shaft');

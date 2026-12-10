@@ -10,7 +10,7 @@
 // other body. The voxel result is a preview only; the pieces are smooth annular sectors (planes + cylinders), exported
 // as exact solids (src/cad). No press angle is reported.
 import { KGM3 } from './mass.js';
-import { roleOf, roleIndex, REGION } from './roles.js';
+import { roleOf, roleIndex, REGION, roleLabel } from './roles.js';
 import { MATERIALS, CUSTOM, preset, materialName, materialId, validRho, gcc } from './materials.js';
 import { staticOf, bodyMoments, sumMoments, orbitU } from './statics.js';
 import { frame } from './imbalance.js';
@@ -18,8 +18,8 @@ import { momZ, momAdd, pieceCadMesh, pieceCadHoles } from './rotor.js';
 import { latin1, solidTable, subsetStep } from './step-meta.js';
 
 export const ROT_DEFAULT = () => ({ orbitPos: 'model', extras: [], mats: { cres: { mode: 'follow', rho: null }, a: { mode: 'follow', rho: null }, b: { mode: 'follow', rho: null } }, voxels: false });
-export const PIECES = [['cres', 'Swinglink crescent', 0x2b9a66], ['a', 'Rotor counterweight A', 0xe8902a], ['b', 'Rotor counterweight B', 0xd6309a]];
-const EXTRA_WITH = [['orbit', 'Orbiting unit'], ['swing', 'Swinglink'], ['ignore', 'Ignore']];
+export const PIECES = [['cres', 'Swinglink counterweight', 0x2b9a66], ['a', 'Rotor counterweight A', 0xe8902a], ['b', 'Rotor counterweight B', 0xd6309a]];
+const EXTRA_WITH = [['orbit', 'Orbiting scroll group'], ['swing', 'Swinglink hub group'], ['ignore', 'Ignore']];
 const NAME_RE = /^[\p{L}\p{N} _.\-#()]{1,40}$/u;
 // session field 'rotor' → settings (schema-checked; anything invalid is dropped and counted)
 export function restoreRotor(j) {
@@ -57,7 +57,7 @@ export function createRotor(ctx) {
   // material of a piece: follow (crescent → swinglink, counterweights → rotor), a preset, or a typed density
   function matOf(k) {
     const m = st.rot.mats[k], src = k === 'cres' ? B()[list('swing')[0]] : B()[list('hub')[0]];
-    if (m.mode === 'follow') return src ? { rho: src.rho, name: `${materialName(src.mat ?? materialId(src.rho), src.rho)} (same as the ${k === 'cres' ? 'swinglink' : 'rotor'})` } : null;
+    if (m.mode === 'follow') return src ? { rho: src.rho, name: `${materialName(src.mat ?? materialId(src.rho), src.rho)} (same as the ${k === 'cres' ? 'swinglink hub' : 'rotor'})` } : null;
     if (m.mode === CUSTOM) return validRho(m.rho) ? { rho: m.rho, name: `Custom ${+gcc(m.rho).toPrecision(6)}` } : null;
     const p = preset(m.mode); return p ? { rho: p.rho, name: p.name } : null;
   }
@@ -74,7 +74,7 @@ export function createRotor(ctx) {
     const mom = { rotor: momOf(r.hubs), shaft: momOf(r.shaft), cw: momOf(r.cw), swing: momOf(r.swing), orbit: momOf(r.orbit) };
     const at = (g, mass) => { const t = mom[g]; if (!(t.m > 0)) return null; const s = mass / t.m; return { m: mass, U: [t.U[0] * s, t.U[1] * s], Mz: [t.Mz[0] * s, t.Mz[1] * s], Z: t.Z * s }; };
     const extra = { orbit: [], swing: [] };
-    for (const x of st.rot.extras) if (x.with !== 'ignore' && x.mass > 0) { const e = at(x.with, x.mass); if (e) extra[x.with].push(e); else notes.push(`${x.name}: no ${x.with === 'orbit' ? 'Orbiting unit' : 'Swinglink centre'} body to ride with — ignored`); }
+    for (const x of st.rot.extras) if (x.with !== 'ignore' && x.mass > 0) { const e = at(x.with, x.mass); if (e) extra[x.with].push(e); else notes.push(`${x.name}: no ${roleLabel(x.with)} body to ride with — ignored`); }
     mom.orbit = momAdd(mom.orbit, ...extra.orbit); mom.swing = momAdd(mom.swing, ...extra.swing);
     if (st.rot.orbitPos === 'pin') {
       if (!pin) notes.push('Orbit position "from the drive pin" needs a drive pin (Rotor static balance ▸ drive pin) — the modelled position is used');
@@ -82,7 +82,8 @@ export function createRotor(ctx) {
     }
     return { mom, notes };
   }
-  const missing = () => { const r = hi(), m = []; if (!r.hubs.length) m.push('Rotor'); if (!r.swing.length) m.push('Swinglink centre'); if (!r.orbit.length) m.push('Orbiting unit'); if (r.clrc < 0 && r.clra < 0 && r.clrb < 0) m.push('a clearance volume (Crescent space, Rotor CW space A, Rotor CW space B)'); return m; };
+  // 0.2.0-alpha.11: Generate stays locked until every body has a role
+  const missing = () => { const r = hi(), m = []; if (r.blank.length) m.push(`a role for every body (${r.blank.length} without one)`); if (!r.hubs.length) m.push(roleLabel('hub')); if (!r.swing.length) m.push(roleLabel('swing')); if (!r.orbit.length) m.push(roleLabel('orbit')); if (r.clrc < 0 && r.clra < 0 && r.clrb < 0) m.push(`a clearance space (${roleLabel('clrc')}, ${roleLabel('clra')}, ${roleLabel('clrb')})`); return m; };
   function key() {
     const r = hi(), ids = k => list(k).map(i => [B()[i].name, B()[i].rho, B()[i].pos.length]);
     return JSON.stringify([st.axis.p, st.axis.d, ['hub', 'shaft', 'cw', 'swing', 'orbit'].map(ids), [r.clrc, r.clra, r.clrb].map(i => i >= 0 ? [B()[i].name, B()[i].pos.length] : null), st.rot.extras, st.rot.orbitPos, st.rot.orbitPos === 'pin' ? ctx.pinNow() : null, PIECES.map(([k]) => matOf(k)?.rho ?? null)]);
@@ -92,13 +93,13 @@ export function createRotor(ctx) {
     const sec = $('#rotorsec'); if (!sec) return;
     const r = hi(), nm = i => esc(B()[i].name), names = a => a.length ? a.map(nm).join(', ') : '<span class="hint">none</span>', one = i => i >= 0 ? nm(i) : '<span class="hint">none</span>';
     const mass = idx => idx.reduce((a, i) => a + B()[i].sign * B()[i].vol.m * B()[i].rho * KGM3, 0);
-    $('#rotroles').innerHTML = `<table class="rot-roles"><tr><th>Rotating with the shaft</th><td>Rotor: ${names(r.hubs)}${r.hubs.length > 1 ? ` <small>(${r.hubs.length} bodies, one rotor, ${g3(mass(r.hubs))} g)</small>` : ''}<br>Driveshaft: ${names(r.shaft)}${r.cw.length ? `<br>Counterweight (existing): ${names(r.cw)}` : ''}</td></tr>
-      <tr><th>On the drive pin</th><td>Swinglink centre: ${names(r.swing)}<br>Orbiting unit: ${names(r.orbit)}</td></tr>
-      <tr><th>Clearance volumes</th><td>Crescent space: ${one(r.clrc)} · Rotor CW space A: ${one(r.clra)} · Rotor CW space B: ${one(r.clrb)}</td></tr></table>`;
-    const miss = missing(); $('#rotmiss').innerHTML = miss.length ? `Set ${miss.map(esc).join(', ')} in the parts list (Role column) to generate.` : '';
+    $('#rotroles').innerHTML = `<table class="rot-roles"><tr><th>Rotating with the shaft</th><td>${roleLabel('hub')}: ${names(r.hubs)}${r.hubs.length > 1 ? ` <small>(${r.hubs.length} bodies, one rotor, ${g3(mass(r.hubs))} g)</small>` : ''}<br>${roleLabel('shaft')}: ${names(r.shaft)}${r.cw.length ? `<br>${roleLabel('cw')}: ${names(r.cw)}` : ''}</td></tr>
+      <tr><th>On the drive pin</th><td>${roleLabel('swing')}: ${names(r.swing)}<br>${roleLabel('orbit')}: ${names(r.orbit)}</td></tr>
+      <tr><th>Clearance spaces</th><td>${roleLabel('clrc')}: ${one(r.clrc)} · ${roleLabel('clra')}: ${one(r.clra)} · ${roleLabel('clrb')}: ${one(r.clrb)}</td></tr></table>`;
+    const miss = missing(); $('#rotmiss').innerHTML = miss.length ? `Set ${miss.map(esc).join(', ')} in the parts list (Role dropdown) to generate.` : '';
     $('#rotorbit').value = st.rot.orbitPos;
     $('#rotextra tbody').innerHTML = st.rot.extras.map((x, i) => `<tr><td><input data-xn="${i}" value="${esc(x.name)}" maxlength="40" aria-label="Name of extra mass ${i + 1}"></td><td><input type="number" step="any" min="0" data-xm="${i}" value="${esc(x.mass)}" aria-label="Mass of ${esc(x.name)}, g"></td><td><select data-xw="${i}" aria-label="${esc(x.name)} rides with">${EXTRA_WITH.map(([k, l]) => `<option value="${k}" ${x.with === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td><button data-xdel="${i}" title="Remove" aria-label="Remove ${esc(x.name)}">✕</button></td></tr>`).join('') || '<tr><td colspan="4" class="hint">none — add parts that are not in the file (e.g. a bearing) as a mass</td></tr>';
-    $('#rotmats').innerHTML = PIECES.map(([k, l]) => { const m = st.rot.mats[k], am = matOf(k); return `<div class="row"><span class="rm-l">${l}</span> <select data-rmat="${k}" aria-label="Material of the ${l}"><option value="follow">Same as ${k === 'cres' ? 'swinglink' : 'rotor'}</option>${MATERIALS.map(p => `<option value="${p.id}">${p.name}</option>`).join('')}<option value="${CUSTOM}">Custom density…</option></select> <input type="number" step="any" min="0" data-rrho="${k}" placeholder="kg/m³" ${m.mode === CUSTOM ? '' : 'hidden'} value="${m.mode === CUSTOM && m.rho ? esc(m.rho) : ''}" aria-label="Density of the ${l}, kg/m³"> <span class="hint">${am ? `${esc(am.name)} · ${fmt(gcc(am.rho), 5)} g/cc` : m.mode === 'follow' ? `set the ${k === 'cres' ? 'Swinglink centre' : 'Rotor'} first` : 'type a density'}</span></div>`; }).join('');
+    $('#rotmats').innerHTML = PIECES.map(([k, l]) => { const m = st.rot.mats[k], am = matOf(k); return `<div class="row"><span class="rm-l">${l}</span> <select data-rmat="${k}" aria-label="Material of the ${l}"><option value="follow">Same as ${k === 'cres' ? 'swinglink hub' : 'rotor'}</option>${MATERIALS.map(p => `<option value="${p.id}">${p.name}</option>`).join('')}<option value="${CUSTOM}">Custom density…</option></select> <input type="number" step="any" min="0" data-rrho="${k}" placeholder="kg/m³" ${m.mode === CUSTOM ? '' : 'hidden'} value="${m.mode === CUSTOM && m.rho ? esc(m.rho) : ''}" aria-label="Density of the ${l}, kg/m³"> <span class="hint">${am ? `${esc(am.name)} · ${fmt(gcc(am.rho), 5)} g/cc` : m.mode === 'follow' ? `set the ${roleLabel(k === 'cres' ? 'swing' : 'hub')} first` : 'type a density'}</span></div>`; }).join('');
     for (const [k] of PIECES) { const s = sec.querySelector(`[data-rmat="${k}"]`); if (s) s.value = st.rot.mats[k].mode; }
     $('#rotgen').disabled = !!rjob || miss.length > 0;
     $('#rotvox').checked = !!st.rot.voxels;
@@ -112,7 +113,7 @@ export function createRotor(ctx) {
       <table class="rot-res"><tr><th>Piece</th><th>Mass g</th><th>Volume mm³</th><th>m·r g·mm</th><th>Size</th><th>Material</th></tr>${rows}</table>
       <table class="rot-res" id="rotresid"><tr><th></th><th>Static |U| g·mm</th><th>Couple |C| g·mm²</th></tr>
         <tr><td>Rotating set before</td><td>${g3(b0.mag)}</td><td>${g3(b0.cmag)}</td></tr>
-        <tr><td>After the crescent</td><td>${g3(o.afterCrescent.mag)}</td><td>${g3(o.afterCrescent.cmag)}</td></tr>
+        <tr><td>After the swinglink counterweight</td><td>${g3(o.afterCrescent.mag)}</td><td>${g3(o.afterCrescent.cmag)}</td></tr>
         <tr><td><b>Leftover</b> (all three pieces)</td><td><b id="rotleftU">${fmt(a0.mag, 3)}</b></td><td><b id="rotleftC">${fmt(a0.cmag, 3)}</b></td></tr></table>
       <p class="hint">Static and couple are both corrected (two planes: counterweights A and B).${sep != null ? ` Counterweights A and B are <b id="rotsep">${fmt(sep, 4)}°</b> apart${Math.abs(sep - 180) < 0.5 ? ' (opposite)' : ''}; their masses differ as needed.` : ''} Counterweights A and B share inner diameter (the clearance disc's bore), outer diameter and thickness. A through hole in a clearance body that a piece covers is cut into the piece and its missing material counted. Shapes: smooth annular sectors (planes + cylinders); the voxel preview shows the free space each piece was fitted in.</p>
       ${o.notes.length ? `<ul class="rot-notes">${o.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}${res.inNotes.length ? `<ul class="rot-notes">${res.inNotes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}`;

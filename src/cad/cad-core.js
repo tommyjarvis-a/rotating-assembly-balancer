@@ -90,7 +90,7 @@
           if (r.status !== 'solid') { parts = null; break; } parts.push(r.shape);
         }
         if (parts && parts.length) swingFrom = 'rebuilt from the mesh (recon pipeline)';
-        else { parts = null; notes.push('The swinglink central portion could not be rebuilt as a solid; the crescent is exported on its own'); }
+        else { parts = null; notes.push('The swinglink central portion could not be rebuilt as a solid; the swinglink counterweight is exported on its own'); }
       }
       if (parts) { swing = parts[0]; for (let i = 1; i < parts.length; i++) swing = fuse(oc, swing, parts[i]); }
     }
@@ -99,9 +99,9 @@
     if (cres && swing) {
       post({ stage: 'fuse' });
       const f = fuse(oc, swing, cres.shape), n = solidsOf(oc, f).length;
-      if (n !== 1) notes.push('The crescent and the swinglink central portion do not fuse into one solid (' + n + ' solids): they do not touch');
-      bodies.push({ name: input.swing.name || 'Swinglink (finished)', shape: f, from: 'central portion ' + swingFrom + ' + crescent (fused)' });
-    } else if (cres) bodies.push({ name: cres.name, shape: cres.shape, from: 'crescent only' });
+      if (n !== 1) notes.push('The swinglink counterweight and the swinglink hub do not fuse into one solid (' + n + ' solids): they do not touch');
+      bodies.push({ name: input.swing.name || 'Swinglink (finished)', shape: f, from: 'central portion ' + swingFrom + ' + swinglink counterweight (fused)' });
+    } else if (cres) bodies.push({ name: cres.name, shape: cres.shape, from: 'swinglink counterweight only' });
     for (const k of Object.keys(built)) if (k !== (input.joinTo || 'cres')) bodies.push({ name: built[k].name, shape: built[k].shape, from: 'generated' });
     post({ stage: 'write' });
     const bytes = Pipe.writeFitted(oc, bodies.map(b => [b.shape, b.name]), input.product || 'rotor_balance');

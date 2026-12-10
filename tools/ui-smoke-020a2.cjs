@@ -1,5 +1,6 @@
 // 0.2.0-alpha.2 UI smoke for the c8cc29d gate fixes: CSP (import, WASM and workers still run), malicious session
-// (H4: no script, payloads rejected), M7 orbiting load cleared when its body becomes Boundary/Hub, M8 picked pin
+// (H4: no script, payloads rejected), M7 orbiting load cleared when its body becomes a clearance space / Rotor (alpha.11:
+// Boundary removed), M8 picked pin
 // follows the axis and an angle edit keeps e, L8 RPM prompt, L10 no "-0.0000", L11 panel / body list widths.
 //   python3 -m http.server 8765 &   node tools/ui-smoke-020a2.cjs [url]      Env: BROWSERS=chromium  HEADED=1  PLAYWRIGHT=/path/to/playwright
 const pw = require(process.env.PLAYWRIGHT || 'playwright'), path = require('path');
@@ -31,24 +32,25 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       const x = await p.evaluate(() => ({ xss: window.__xss, imgs: document.querySelectorAll('img[src="x"]').length, cards: [...document.querySelectorAll('.card')].map(c => c.textContent).join(' | '), tools: rab.st.tools.map(t => t.kind), rho: rab.st.bodies.map(b => b.rho), src: rab.st.bodies.map(b => b.src) }));
       check('malicious session: no script runs, no injected elements', x.xss === undefined && x.imgs === 0, JSON.stringify(x).slice(0, 300));
       check('malicious session: payload fields rejected and reported', /invalid body field/.test(x.cards) && /invalid tool field/.test(x.cards) && x.tools.join() === 'sector,prism' && x.rho.every(r => typeof r === 'number') && x.src.every(s => !/</.test(s)), x.cards.slice(0, 200));
-      const gx = await p.evaluate(() => ({ name: rab.st.bodies.find(b => b.generated)?.name, out: document.querySelector('#genout').textContent, band: rab.st.bal.band, gen: rab.st.bal.gen }));
-      check('alpha.3: malicious generator fields rejected (band, cell, tol, piece name / material / summary), note shown as text', gx.name === 'Generated CW' && gx.band.start === null && gx.gen.cell === null && gx.gen.tol === null && /onerror/.test(gx.out) && /invalid generated-piece field/.test(x.cards) && /invalid generator setting/.test(x.cards), JSON.stringify(gx).slice(0, 300));
+      const gx = await p.evaluate(() => ({ gen: rab.st.bodies.some(b => b.generated), band: rab.st.bal.band, g: rab.st.bal.gen }));
+      check('alpha.11 (replaces the alpha.3 generator-field check): the older generated piece is not restored (note shown as text), malicious band / cell / tol still rejected', !gx.gen && /generated piece from the older single-counterweight path is no longer used/.test(x.cards) && (gx.band?.start ?? null) === null && (gx.g?.cell ?? null) === null && (gx.g?.tol ?? null) === null, JSON.stringify(gx).slice(0, 300));
       check('tool name payload shown as text', await p.evaluate(() => [...document.querySelectorAll('#tools input[data-k="name"]')].some(i => /onerror/.test(i.value))));
       // ---- containment worker under the CSP ----
       await p.reload(); await load(FIX);
-      await role('hub', 'hub'); await role('boundary', 'boundary'); await role('cw', 'cw'); await role('scroll', 'ignore');
-      await p.click('#contain'); await p.waitForFunction(() => /checked in|failed/.test(document.querySelector('#containmsg').textContent), null, { timeout: 60000 });
-      check('containment worker runs under the CSP', /checked in/.test(await p.textContent('#containmsg')) && /inside/.test(await p.textContent('#containres')));
+      await role('hub', 'hub'); await role('boundary', 'clra'); await role('cw', 'cw'); await role('scroll', 'ignore');
+      // alpha.11: Check containment was removed; replacement: the rotor fine re-mesh worker runs under the CSP
+      await p.waitForFunction(() => !!rab.st.bodies.find(b => b.role === 'hub')?.mesh?.fine, null, { timeout: 120000 }).catch(() => {});
+      check('replacement for the containment worker: the rotor fine re-mesh worker runs under the CSP', await p.evaluate(() => !!rab.st.bodies.find(b => b.role === 'hub')?.mesh?.fine));
       // ---- M7 ----
       await commit('#pine', 6); await commit('#pinang', 90); await p.selectOption('#load', 'b' + await idx('scroll'));
       let s = await p.evaluate(() => JSON.parse(JSON.stringify(rab.balanceState().loadU)));
       check('load from a body counts', Math.hypot(...s) > 1);
-      await role('scroll', 'boundary');
+      await role('scroll', 'clrb');
       let m7 = await p.evaluate(() => ({ kind: rab.st.bal.load.kind, sel: document.querySelector('#load').value, U: rab.balanceState().loadU }));
-      check('M7: load body made Boundary → load cleared (maths matches the selector)', m7.kind === 'none' && m7.sel === 'none' && Math.hypot(...m7.U) === 0, JSON.stringify(m7));
-      await role('boundary', 'boundary'); await role('scroll', 'ignore'); await p.selectOption('#load', 'b' + await idx('scroll')); await role('scroll', 'hub');
+      check('M7: load body made a clearance space (alpha.11; was Boundary) → load cleared (maths matches the selector)', m7.kind === 'none' && m7.sel === 'none' && Math.hypot(...m7.U) === 0, JSON.stringify(m7));
+      await role('boundary', 'clra'); await role('scroll', 'ignore'); await p.selectOption('#load', 'b' + await idx('scroll')); await role('scroll', 'hub');
       m7 = await p.evaluate(() => ({ kind: rab.st.bal.load.kind, sel: document.querySelector('#load').value }));
-      check('M7: load body made Hub → load cleared', m7.kind === 'none' && m7.sel === 'none', JSON.stringify(m7));
+      check('M7: load body made Rotor group → load cleared', m7.kind === 'none' && m7.sel === 'none', JSON.stringify(m7));
       await role('hub', 'hub'); await role('scroll', 'ignore');
       // ---- M8 ----
       await p.click('#pinclear'); await p.click('[data-pick="pin"]');

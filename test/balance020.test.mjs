@@ -32,23 +32,27 @@ function cylMesh(c, d, r, h, n = 64, k = 4) {
 }
 const Z = { p: [0, 0, 0], d: [0, 0, 1] };
 
-test('roles (0.2.0-alpha.9): the Rotor can be several bodies; one Boundary and one of each clearance space; any number of existing counterweights', () => {
-  assert.deepEqual(ROLES.map(r => r.id), ['', 'hub', 'shaft', 'swing', 'orbit', 'clrc', 'clra', 'clrb', 'boundary', 'cw', 'ignore']);
-  assert.equal(ROLES.find(r => r.id === 'hub').label, 'Rotor'); assert.ok(!ROLES.some(r => /hub/i.test(r.label)));
+test('roles (0.2.0-alpha.11): five groups take several bodies, one body per clearance space, no Part / Boundary roles', () => {
+  assert.deepEqual(ROLES.map(r => r.id), ['hub', 'shaft', 'swing', 'orbit', 'cw', 'clrc', 'clra', 'clrb', 'ignore']);
+  assert.deepEqual(ROLES.map(r => r.label), ['Rotor group', 'Driveshaft group', 'Swinglink hub group', 'Orbiting scroll group', 'Existing counterweight group', 'Swinglink counterweight space', 'Rotor CW space A', 'Rotor CW space B', 'Ignore']);
+  assert.ok(!ROLES.some(r => /boundary|^part$|crescent/i.test(r.label)), 'no Boundary / Part / crescent label');
   const b = [body('a'), body('b'), body('c'), body('d')];
+  assert.deepEqual(b.map(x => x.role), ['', '', '', ''], 'new bodies start blank');
   assert.deepEqual(setRole(b, 0, 'hub'), []); assert.deepEqual(setRole(b, 1, 'hub'), []);
   assert.deepEqual(b.map(x => x.role), ['hub', 'hub', '', '']); assert.deepEqual(roleIndex(b).hubs, [0, 1]); assert.equal(roleIndex(b).hub, 0);
-  setRole(b, 2, 'boundary'); assert.deepEqual(setRole(b, 0, 'boundary'), [2]); assert.equal(b[2].role, '');
+  assert.throws(() => setRole(b, 2, 'boundary'), /unknown role/, 'Boundary role removed');
   setRole(b, 2, 'cw'); setRole(b, 3, 'cw');
-  assert.deepEqual(roleIndex(b), { hub: 1, hubs: [1], boundary: 0, cw: [2, 3], ignore: [], shaft: [], swing: [], orbit: [], clrc: -1, clra: -1, clrb: -1 });
+  assert.deepEqual(roleIndex(b), { hub: 0, hubs: [0, 1], boundary: -1, cw: [2, 3], ignore: [], shaft: [], swing: [], orbit: [], clrc: -1, clra: -1, clrb: -1, blank: [] });
+  setRole(b, 3, ''); assert.deepEqual(roleIndex(b).blank, [3], 'a body can be set back to no role');
   setRole(b, 2, 'clra'); assert.deepEqual(setRole(b, 3, 'clra'), [2]); assert.equal(roleIndex(b).clra, 3);
-  setRole(b, 1, 'ignore'); assert.equal(roleIndex(b).hub, -1);
+  setRole(b, 1, 'ignore'); setRole(b, 0, 'ignore'); assert.equal(roleIndex(b).hub, -1);
   assert.throws(() => setRole(b, 0, 'keepout'), /unknown role/);
   // the row checkbox only shows / hides a body (0.2.0-alpha.9): a hidden Rotor body still counts
-  assert.ok(!inResiduals({ ...b[0], role: 'boundary' }) && !inResiduals({ ...b[0], role: 'ignore' }) && !inResiduals({ ...b[0], role: 'clrc' }) && inResiduals({ ...b[0], role: 'hub' }) && inResiduals({ ...b[0], role: 'cw' }) && inResiduals({ ...b[0], role: 'hub', on: false }) && inResiduals({ ...b[0], role: 'orbit' }));
-  const bad = [body('x', { role: 'hub' }), body('y', { role: 'hub' }), body('z', { role: 'keepout' }), body('w', { role: undefined }), body('v', { role: 'clra' }), body('u', { role: 'clra' })];
+  assert.ok(!inResiduals({ ...b[0], role: 'ignore' }) && !inResiduals({ ...b[0], role: 'clrc' }) && inResiduals({ ...b[0], role: 'hub' }) && inResiduals({ ...b[0], role: 'cw' }) && inResiduals({ ...b[0], role: 'hub', on: false }) && inResiduals({ ...b[0], role: 'orbit' }));
+  const bad = [body('x', { role: 'hub' }), body('y', { role: 'hub' }), body('z', { role: 'keepout' }), body('w', { role: undefined }), body('v', { role: 'clra' }), body('u', { role: 'clra' }), body('t', { role: 'boundary' })];
   const notes = normalizeRoles(bad);
-  assert.deepEqual(bad.map(x => x.role), ['hub', 'hub', '', '', 'clra', '']); assert.equal(notes.length, 2);
+  assert.deepEqual(bad.map(x => x.role), ['hub', 'hub', '', '', 'clra', '', '']); assert.equal(notes.length, 3);
+  assert.ok(notes.some(n => /Boundary role is no longer used.*t now has a blank role/.test(n)));
 });
 
 test('materials: steel and tungsten heavy alloy presets, custom density, added material follows the hub', () => {
@@ -204,11 +208,11 @@ test('balance session: round trip, legacy defaults, picked pin follows the axis,
   const gone = restoreBalance(j, [bodies[0]]); assert.equal(gone.bal.load.kind, 'none'); assert.equal(gone.notes.length, 1);
 });
 
-test('session restore applies roles and materials; older sessions (no role) load with no roles; several rotor bodies are kept; old unticked parts become Ignore', () => {
+test('session restore applies roles and materials; older sessions (no role, Boundary) load with blank roles; several rotor bodies are kept; old unticked parts become Ignore', () => {
   const cur = () => [body('hub', { vol: { m: 1000 }, bbox: [0, 0, 0, 10, 10, 10] }), body('bnd', { vol: { m: 9000 }, bbox: [-20, -20, -5, 20, 20, 30] }), body('cw', { vol: { m: 300 }, bbox: [-9, 0, 0, -3, 5, 4] })];
   const c1 = cur(), saved = c1.map((b, i) => ({ ...bodyRef(b, i), on: true, rho: [18000, 7850, 17600][i], src: 'user', role: ['hub', 'boundary', 'cw'][i], mat: ['wha180', 'steel', 'wha176'][i] }));
   const c2 = cur(); restoreSession({ bodies: saved }, c2);
-  assert.deepEqual(c2.map(b => b.role), ['hub', 'boundary', 'cw']); assert.deepEqual(c2.map(b => b.mat), ['wha180', 'steel', 'wha176']); assert.equal(c2[0].rho, 18000);
+  assert.deepEqual(c2.map(b => b.role), ['hub', '', 'cw'], 'an old Boundary body opens blank (alpha.11)'); assert.deepEqual(c2.map(b => b.mat), ['wha180', 'steel', 'wha176']); assert.equal(c2[0].rho, 18000);
   const c3 = cur(); restoreSession({ bodies: saved.map(({ role, mat, ...b }) => b) }, c3); assert.deepEqual(c3.map(b => b.role), ['', '', '']);
   const c4 = cur(), out = restoreSession({ bodies: saved.map(b => ({ ...b, role: 'hub' })) }, c4); assert.deepEqual(c4.map(b => b.role), ['hub', 'hub', 'hub']); assert.equal(out.roleNotes.length, 0);
   const c5 = cur(), o5 = restoreSession({ bodies: saved.map((b, i) => ({ ...b, on: i !== 2, role: i === 2 ? '' : b.role })) }, c5); assert.equal(c5[2].role, 'ignore'); assert.ok(o5.roleNotes.some(n => /older session set to Ignore/.test(n)));

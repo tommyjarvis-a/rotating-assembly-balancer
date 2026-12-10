@@ -20,10 +20,11 @@ export function createViewbar(host, view) {
   const item = (attrs, label, on, ext = '', title = '') => `<button type="button" class="vb-mi" role="${attrs.role}" ${Object.entries(attrs).filter(([k]) => k !== 'role').map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ')} aria-checked="${on}" title="${esc(title)}"><span class="vb-ck">${on ? '✓' : ''}</span>${esc(label)}${ext ? ` <small>${esc(ext)}</small>` : ''}</button>`;
   const bar = document.createElement('div'); bar.className = 'vb-pill'; bar.id = 'viewbar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Viewer');
   host.appendChild(bar);
-  let open = null;
+  let open = null, mode = 'rotate'; // 0.2.0-alpha.11: Rotate / Select (not remembered; each page starts in Rotate)
   function render() {
     const dl = DISPLAY.find(d => d[0] === st.display)[1];
-    bar.innerHTML = `<button type="button" class="vb-b" data-menu="display" aria-expanded="${open === 'display'}"><span class="vb-k">Display</span> <span class="vb-v" id="vbdisp">${esc(dl)}</span> <span class="vb-c">▼</span></button>`
+    bar.innerHTML = `<span class="vb-seg" role="radiogroup" aria-label="Mouse mode"><button type="button" class="vb-m${mode === 'rotate' ? ' on' : ''}" data-mode="rotate" role="radio" aria-checked="${mode === 'rotate'}" title="Rotate: drag to turn the view; click a body to select it">Rotate</button><button type="button" class="vb-m${mode === 'select' ? ' on' : ''}" data-mode="select" role="radio" aria-checked="${mode === 'select'}" title="Select: drag a box to select every visible body it touches; click selects one; Shift adds, Ctrl/⌘ removes">Select</button></span>`
+      + `<button type="button" class="vb-b" data-menu="display" aria-expanded="${open === 'display'}"><span class="vb-k">Display</span> <span class="vb-v" id="vbdisp">${esc(dl)}</span> <span class="vb-c">▼</span></button>`
       + `<button type="button" class="vb-b" data-menu="view" aria-expanded="${open === 'view'}">View <span class="vb-c">▼</span></button>`
       + `<button type="button" class="vb-b" data-act="fit" title="Reset zoom &amp; pan">Fit</button><button type="button" class="vb-b" data-act="reset" title="Reset orientation, zoom and pan">Reset</button>`
       + `<button type="button" class="vb-b" data-menu="more" aria-expanded="${open === 'more'}">More <span class="vb-c">▼</span></button>`
@@ -34,6 +35,7 @@ export function createViewbar(host, view) {
   function apply() { view.setDisplay(st.display); view.setBackground(st.background); view.setGrid(st.grid); view.setProjection(st.projection); view.setOrbit(st.orbit); for (const k in st.lines) view.setLine(k, st.lines[k]); }
   bar.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); const d = b.dataset;
+    if (d.mode) { mode = d.mode === 'select' ? 'select' : 'rotate'; view.setMode?.(mode); open = null; return render(); }
     if (d.menu) { open = open === d.menu ? null : d.menu; return render(); }
     if (d.act === 'fit') { view.fit(); open = null; return render(); }
     if (d.act === 'reset') { view.preset('reset'); open = null; return render(); }
@@ -51,5 +53,5 @@ export function createViewbar(host, view) {
   document.addEventListener('click', e => { if (open && !bar.contains(e.target)) { open = null; render(); } });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && open) { e.stopPropagation(); open = null; render(); } }, true);
   render(); apply();
-  return { state: () => JSON.parse(JSON.stringify(st)), close: () => { open = null; render(); }, isOpen: () => open };
+  return { mode: () => mode, state: () => JSON.parse(JSON.stringify(st)), close: () => { open = null; render(); }, isOpen: () => open };
 }

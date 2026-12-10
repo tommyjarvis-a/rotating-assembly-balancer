@@ -9,9 +9,10 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><b>Rotating Assembly Balancer</b> <small id="ver">0.2.0-alpha.10</small><span class="hdrtools" role="toolbar" aria-label="Session"><button id="save" class="hsave" title="Save the session (parts, list order, names, groups, known masses, CG reference and the balance set-up) as a .json file; drop it back in to continue (Ctrl/⌘+S)">Save</button><button id="hundo" class="hbtn" disabled title="Undo a parts-list or set-up edit (nothing to undo)" aria-label="Undo">↶ Undo</button><button id="hredo" class="hbtn" disabled title="Redo (nothing to redo)" aria-label="Redo">↷ Redo</button></span><span id="status">Drop STEP files to start</span></header>
+<header><b>Rotating Assembly Balancer</b> <small id="ver">0.2.0-alpha.11</small><span class="hdrtools" role="toolbar" aria-label="Session"><button id="save" class="hsave" title="Save the session (parts, list order, names, groups, roles, materials, known masses, CG reference and the balance set-up) as a .json file; drop it back in to continue (Ctrl/⌘+S)">Save</button><button id="hundo" class="hbtn" disabled title="Undo a parts-list or set-up edit (nothing to undo)" aria-label="Undo">↶ Undo</button><button id="hredo" class="hbtn" disabled title="Redo (nothing to redo)" aria-label="Redo">↷ Redo</button></span><span id="status">Drop STEP files to start</span></header>
 <main>
 <aside id="panel">
+  <details id="howto" class="howto"><summary><span class="q">?</span> <b id="howtitle">How this works</b></summary><div id="howbody"></div></details>
   <section id="s-import">
     <h2 id="imph2">1 · Import</h2>
     <div id="filechip" class="filechip" hidden><span class="nm" id="fcname"></span><span class="meta" id="fcmeta"></span><button id="fcnotes" class="notes" hidden title="Show or hide the import notes"></button><span class="grow"></span><button id="fcreplace" class="lnk" title="Import another STEP / STL / session file">add bodies</button></div>
@@ -24,14 +25,15 @@
       <label title="Length unit of STL files (STL carries none)">STL units <select id="stlunit"><option value="mm" selected>mm</option><option value="cm">cm</option><option value="m">m</option><option value="in">inch</option></select></label></div>
     <button id="startbal" class="startbal" hidden title="Walk through the balance set-up one step at a time (all controls stay available)">Start Balance</button>
     <div id="guide" class="g-card" hidden></div>
-    <h3 id="partsh" class="partsh" hidden>Parts <span class="cnt" id="partscnt"></span><span class="sub" id="sortcap"></span></h3>
+    <h3 id="partsh" class="partsh" hidden>Parts <span class="cnt" id="partscnt"></span><span class="sub" id="sortcap"></span><button id="howbtn" class="qbtn" title="How this works and what belongs in each role" aria-label="How this works">?</button></h3>
     <div id="partsbar" class="partsbar" hidden>
-      <div class="row"><button id="hideall" title="Hide every body in the 3-D view (the balance is not changed)">Hide all</button><button id="unhideall" title="Show every body in the 3-D view">Unhide all</button>
-        <span class="grow"></span><button id="rename" title="Rename the selected body or group (or double-click its name; F2)">Rename</button><button id="rmpart" class="danger" title="Remove the selected parts from the list and the 3-D view. Not the same as hiding them or the Ignore role. Undo puts them back (Delete key)">Remove part</button></div>
-      <div class="row grprow"><input id="grpname" maxlength="40" placeholder="group name" aria-label="Name for the new group" title="Name for the new group (letters, digits, space and _ . - # ( ))"><button id="grpmake" title="Put the selected bodies in one group (a whole group can be selected and given a role)">Group selected</button><select id="grpto" aria-label="Add the selected bodies to a group" title="Add the selected bodies to an existing group (the rest of the group stays)"><option value="">Add to group…</option></select><button id="grpout" title="Take only the selected bodies out of their group; the rest of the group stays">Remove from group</button><button id="grpundo" title="Dissolve the group of the selection (every member becomes ungrouped)">Ungroup</button></div>
-      <div class="row kmrow"><span id="kmfor">Known mass</span><span class="grow"></span><input id="kmval" type="number" step="any" min="0" aria-label="Known mass" placeholder="mass" title="Measured mass of the selected part, or of the whole selected group; the density is set from it (a group gets one average density)"><select id="kmunit" aria-label="Known mass unit"><option value="kg">kg</option><option value="lb">lb</option></select><button id="kmset" title="Set the density from this mass">Set</button><button id="kmclear" title="Remove the known mass (the density stays until you change it)">Clear</button></div>
+      <div class="row grpbtns"><button id="grpmake" class="fbtn" title="Put the selected bodies in one group (a whole group can be selected and given a role and a material)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2" width="6" height="5" rx="1"/><rect x="8.5" y="9" width="6" height="5" rx="1"/><path d="M4.5 7v4.5h4M11.5 9V4.5h-4"/></svg><span>Group selected</span></button><button id="grpundo" class="fbtn" title="Dissolve the group of the selection (every member becomes ungrouped)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2" width="5" height="5" rx="1"/><rect x="9.5" y="9" width="5" height="5" rx="1"/><path d="M9 3.5l4 4M13 3.5l-4 4"/></svg><span>Ungroup</span></button><button id="grpout" class="fbtn" title="Take only the selected bodies out of their group; the rest of the group stays"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3" width="8" height="10" rx="1"/><path d="M9 8h6M12.5 5.5L15 8l-2.5 2.5"/></svg><span>Remove from group</span></button></div>
+      <div class="row grprow"><input id="grpname" maxlength="40" placeholder="new group name (optional)" aria-label="Name for the new group" title="Name for the new group (letters, digits, space and _ . - # ( ))"><select id="grpto" aria-label="Add the selected bodies to a group" title="Add the selected bodies to an existing group (the rest of the group stays)"><option value="">Add to group…</option></select></div>
     </div>
-    <table id="bodies" title="Click a row (or a body in the 3-D view) to select it; Ctrl/⌘-click to add or remove, Shift-click a range; click a group row to select the whole group; Esc deselects. The checkbox only shows or hides a body; use the Ignore role to leave it out of the balance."><thead><tr><th></th><th data-sort="name" title="Sort by body name">Body<i class="sa"></i></th><th data-sort="role" title="Balance role: Rotor (one or more bodies), Driveshaft, Swinglink centre, Orbiting unit, clearance volumes, Boundary (one), Counterweight (existing), Ignore; and material preset. Click to sort by role">Role / material<i class="sa"></i></th><th data-sort="rho" title="Sort by density">ρ kg/m³<i class="sa"></i></th><th data-sort="mass" title="Sort by mass">Mass g<i class="sa"></i></th></tr></thead><tbody></tbody></table>
+    <div id="partswrap" class="partswrap">
+    <table id="bodies" title="Click a row (or a body in the 3-D view) to select it; Ctrl/⌘-click to add or remove, Shift-click a range; click a group row to select the whole group; Esc deselects. With several rows selected, a Role or Material choice applies to all of them. The checkbox only shows or hides a body; use the Ignore role to leave it out of the balance."><thead><tr><th class="vis"><input type="checkbox" id="visall" aria-label="Show or hide every body" title="Show or hide every body in the 3-D view (the balance is not changed)"></th><th class="hd"><span class="srt">Sort <button type="button" data-sort="name" title="Sort by name">Name<i class="sa"></i></button><button type="button" data-sort="role" title="Sort by role">Role<i class="sa"></i></button><button type="button" data-sort="mass" title="Sort by mass">Mass<i class="sa"></i></button></span></th></tr></thead><tbody></tbody></table>
+    </div>
+    <div id="partsgrip" class="grip" role="separator" aria-orientation="horizontal" aria-label="Drag to resize the parts list" title="Drag to resize the parts list (the height is remembered)" tabindex="0"><span></span></div>
     <div class="row cgrow"><button id="calcg">Calculate CG</button><div id="cgout" class="hint">Select one or more bodies (Ctrl-click or Shift-click to add), then Calculate CG.</div></div>
     <div class="row cgrefrow"><span id="cgrefline">CG reference: <b>WCS origin (0, 0, 0)</b></span><span class="grow"></span><button data-pick="cgref" title="Pick a point (edge end, arc centre or edge mid point) in the 3-D view; the CG is then given relative to it along model X, Y, Z">Pick reference point</button><button id="cgrefclear" disabled title="Give the CG from the WCS origin (0, 0, 0) again">Use WCS origin</button></div>
     <div id="cgrefmsg" class="hint"></div>
@@ -55,7 +57,6 @@
   <details class="fold" id="balancefold"><summary class="coll"><b>Rotor static balance</b> <span class="w">drive pin · orbiting load · RPM · tolerance · rotor mesh · check</span></summary>
   <section id="balance">
     <h2>2b · Rotor static balance</h2>
-    <div class="row"><label title="Material of the counterweight the generator adds; defaults to the rotor's material">Added material <select id="added"></select></label><input id="addedrho" type="number" step="any" min="0" placeholder="kg/m³" hidden title="Custom density, kg/m³"> <span id="addedinfo" class="hint"></span></div>
     <div class="row"><span class="picks">Drive pin <button data-pick="pin" title="Click the eccentric pin's cylindrical face">pick pin cylinder</button></span>
       <label title="Orbit radius: perpendicular distance from the pin axis to the spin axis">e <input id="pine" type="number" step="any" min="0" placeholder="mm"> mm</label>
       <label title="Pin angle in the spin-axis frame (0° = +u, 90° = +v)">∠ <input id="pinang" type="number" step="any" placeholder="°">°</label><button id="pinclear" title="Remove the pin">✕</button></div>
@@ -67,46 +68,25 @@
     <div id="hjob" class="card info" hidden><span id="hjobmsg"></span> <button id="hcancel">Cancel</button></div>
     <div id="statout" class="statout"></div>
     <div id="checkout" class="statout"></div>
-    <div class="row"><button id="contain" title="Check that every existing counterweight body lies inside the Boundary (runs in a worker)">Check containment</button> <span id="containmsg" class="hint"></span></div>
-    <div id="cjob" class="card info" hidden><span id="cjobmsg"></span> <button id="ccancel">Cancel</button></div>
   </section>
   </details>
-  <details class="fold" id="generatefold"><summary class="coll"><b>Generate counterweight</b> <span class="w">added material · axial band · cell · leftover tolerance · export</span></summary>
-  <section id="generate">
-    <h2>2c · Generate counterweight</h2>
-    <p class="hint">Adds one connected piece of the added material, touching the rotor, inside the Boundary and the axial band, that cancels rotor + orbiting load (static). For the swinglink crescent and two rotor counterweights (static + couple) use <b>Rotor balance</b> below.</p>
-    <div class="row"><label title="Where along the axis material may go">Axial band <select id="bandmode"><option value="auto">auto: rotor next to the pin</option><option value="face">planar face + thickness</option><option value="typed">typed start / end</option></select></label>
-      <span id="bandface" hidden><button data-pick="band" title="Click a planar face square to the axis">pick face</button> <label title="Thickness along the axis direction from the face (sign = side)">t <input id="bandt" type="number" step="any" placeholder="mm"> mm</label></span>
-      <span id="bandtyped" hidden><label title="Band start, mm along the axis from the axis point">from <input id="band0" type="number" step="any" placeholder="mm"></label> <label title="Band end, mm along the axis from the axis point">to <input id="band1" type="number" step="any" placeholder="mm"></label></span></div>
-    <div id="bandmsg" class="hint"></div>
-    <div class="row"><label title="Voxel cell size (blank = default from the boundary size)">Cell <input id="gencell" type="number" step="any" min="0" placeholder="auto"> mm</label>
-      <label title="Allowed leftover |U| after generation (blank = from G grade + RPM if set, else a small default)">Leftover tol <input id="gentol" type="number" step="any" min="0" placeholder="auto"> g·mm</label></div>
-    <div id="gendef" class="hint"></div>
-    <div class="row"><button id="gen" title="Run the generator in a worker">Generate counterweight</button> <button id="genremove" hidden title="Delete the generated piece">Remove generated</button> <span id="genmsg" class="hint"></span></div>
-    <div id="gjob" class="card info" hidden><span id="gjobmsg"></span> <progress id="gprog" max="1" value="0"></progress> <button id="gcancel">Cancel</button></div>
-    <div id="genout" class="statout"></div>
-    <div class="row" id="genexp" hidden><label title="Export the generated piece in absolute model coordinates, mm">Export <select id="expfmt"><option value="stl" selected>STL (binary)</option><option value="stla">STL (ASCII)</option><option value="step">STEP AP214 (faceted)</option></select></label>
-      <label id="exphubl" title="STEP only: also write the rotor (its tessellation) as a separate body"><input id="exphub" type="checkbox"> with rotor</label> <button id="genexport">Export piece</button> <span id="expmsg" class="hint"></span></div>
-    <div id="xjob" class="card info" hidden><span id="xjobmsg"></span> <progress id="xprog" max="1" value="0"></progress> <button id="xcancel">Cancel</button></div>
-  </section>
-  </details>
-  <details class="fold" id="rotorfold"><summary class="coll"><b>Rotor balance</b> <span class="w">swinglink crescent · two rotor counterweights · static + couple · smooth STEP</span></summary>
+  <details class="fold" id="rotorfold"><summary class="coll"><b>Rotor balance</b> <span class="w">swinglink counterweight · two rotor counterweights · static + couple · smooth STEP</span></summary>
   <section id="rotorsec">
     <h2>2d · Rotor balance (scroll pump)</h2>
-    <p class="hint">Generates a crescent on the swinglink that balances the orbiting unit, and two rotor counterweights at opposite ends of the rotor that correct the static imbalance and the couple of the rotor together with the orbiting load. The two counterweights stay 180° apart in general; their masses may differ. Each piece stays inside its own clearance volume.</p>
+    <p class="hint">Generates a swinglink counterweight on the swinglink hub that balances the orbiting scroll group, and two rotor counterweights at opposite ends of the rotor that correct the static imbalance and the couple of the rotor together with the orbiting load. The two counterweights stay 180° apart in general; their masses may differ. Each piece stays inside its own clearance space. Generate is locked until every body in the parts list has a role.</p>
     <div id="rotroles"></div>
     <div id="rotmiss" class="hint bad"></div>
-    <div class="row"><label title="Where the orbiting unit's mass acts: its modelled position, or a point on the drive-pin axis at the pin's e and angle (Rotor static balance ▸ drive pin)">Orbit position <select id="rotorbit"><option value="model">as modelled</option><option value="pin">from the drive pin (e, angle)</option></select></label></div>
+    <div class="row"><label title="Where the orbiting scroll group's mass acts: its modelled position, or a point on the drive-pin axis at the pin's e and angle (Rotor static balance ▸ drive pin)">Orbit position <select id="rotorbit"><option value="model">as modelled</option><option value="pin">from the drive pin (e, angle)</option></select></label></div>
     <h3 class="hint">Parts not in the file</h3>
     <table id="rotextra" class="rot-x"><thead><tr><th>Name</th><th>Mass g</th><th>Rides with</th><th></th></tr></thead><tbody></tbody></table>
-    <div class="row"><button id="rotaddx" title="Add a part that is not in the file as a mass riding with the orbiting unit or the swinglink">+ Add a mass</button></div>
+    <div class="row"><button id="rotaddx" title="Add a part that is not in the file as a mass riding with the orbiting scroll group or the swinglink hub group">+ Add a mass</button></div>
     <h3 class="hint">Materials of the generated pieces</h3>
     <div id="rotmats"></div>
     <div class="row"><button id="rotgen" class="primary" title="Fit the three pieces in a worker">Generate</button> <span id="rotmsg" class="hint"></span></div>
     <div id="rjob" class="card info" hidden><span id="rjobmsg"></span> <button id="rcancel">Cancel</button></div>
     <div id="rotout" class="statout"></div>
     <div class="row" id="rotvoxl" hidden><label title="Show the voxel result each piece was fitted in (preview only; the pieces themselves are smooth)"><input type="checkbox" id="rotvox"> Voxel preview</label></div>
-    <div class="row"><button id="rotexport" disabled title="Finished swinglink (crescent joined to the central portion) + rotor counterweights A and B as smooth solids (planes and cylinders), mm, model coordinates">Export STEP (smooth solids)</button> <span id="rotexpmsg" class="hint"></span></div>
+    <div class="row"><button id="rotexport" disabled title="Finished swinglink (swinglink counterweight joined to the swinglink hub) + rotor counterweights A and B as smooth solids (planes and cylinders), mm, model coordinates">Export STEP (smooth solids)</button> <span id="rotexpmsg" class="hint"></span></div>
     <div id="rxjob" class="card info" hidden><span id="rxjobmsg"></span> <progress id="rxprog" max="1" value="0"></progress> <button id="rxcancel">Cancel</button></div>
   </section>
   </details>
@@ -138,10 +118,9 @@
   </section>
   <section>
     <details id="about"><summary>About</summary>
-      <p class="hint">Rotating Assembly Balancer, an alpha tool: STEP import, static / couple balance, counterweight set-up, generation and check.</p>
-      <p class="hint" id="aboutstep"><b>STEP export of the generated piece is faceted</b> for now: planar triangles (FACETED_BREP of planar faces), not B-spline surfaces. NX imports it as a faceted or sewn solid. Each body is welded and checked closed before writing (with the rotor, the rotor is a closed solid too, or a clearly named reference surface if its mesh cannot be closed); read with plain OpenCascade its volume matches the in-app mesh to ~1e-14 (not yet checked in NX). STL export is the same triangles. Both are in mm, in absolute model coordinates, so the piece lands in place.</p>
-      <p class="hint" id="aboutrotor"><b>Rotor balance STEP export is smooth</b> (0.2.0-alpha.9): the swinglink crescent and the two rotor counterweights are annular sectors rebuilt as exact solids (planes and cylinders, MANIFOLD_SOLID_BREP) with the reconstruction code of the 3D PDF Extractor and opencascade.js (LGPL-2.1, loaded on first export, ~50 MB). The crescent is joined to the swinglink central portion read from its own STEP B-rep. The voxel result is a preview only.</p>
-      <p class="hint">STL import: binary or ASCII, up to 256 MB / 5 M triangles, parsed in a worker; choose the STL units (default mm). An imported STL gets the Counterweight (existing) role and the added-material density, so a re-imported piece is checked in check mode.</p>
+      <p class="hint">Rotating Assembly Balancer, an alpha tool: STEP import, static / couple balance, rotor-balance set-up, generation and check.</p>
+      <p class="hint" id="aboutrotor"><b>Rotor balance STEP export is smooth</b> (0.2.0-alpha.9): the swinglink counterweight and the two rotor counterweights are annular sectors rebuilt as exact solids (planes and cylinders, MANIFOLD_SOLID_BREP) with the reconstruction code of the 3D PDF Extractor and opencascade.js (LGPL-2.1, loaded on first export, ~50 MB). The swinglink counterweight is joined to the swinglink hub read from its own STEP B-rep. The voxel result is a preview only.</p>
+      <p class="hint">STL import: binary or ASCII, up to 256 MB / 5 M triangles, parsed in a worker; choose the STL units (default mm). An imported STL gets the Existing counterweight group role and the rotor's density, so a re-imported piece is checked in check mode.</p>
     </details>
   </section>
   </details>
@@ -150,11 +129,12 @@
 <div id="view"><div id="snapbar" class="snapbar" hidden role="group" aria-label="Snap filter"><b>Snap <span id="snapfor">point</span> to</b><label class="s-end"><input type="checkbox" data-snap="end" checked> End point</label><label class="s-arc"><input type="checkbox" data-snap="arc" checked> Arc centre</label><label class="s-mid"><input type="checkbox" data-snap="mid" checked> Mid point</label><label class="s-surface"><input type="checkbox" data-snap="surface" checked> Surface point</label><span class="hint">Esc cancels</span></div></div>
 </main>
 <div id="bodypop" class="pop" hidden role="dialog" aria-label="Body details"></div>
+<div id="matpop" class="pop matpop" hidden role="dialog" aria-label="Material"></div>
 <div id="reqmodal" class="scrim" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="reqtitle">
   <h2 id="reqtitle">Before you start</h2>
-  <div class="lead"><b>Set the masses first.</b> Check each part's density, or type its mass, in the parts list.</div>
+  <div class="lead"><b>Give every body a role and a material first.</b> Pick them in the parts list (Custom… for a density, Known mass… for a weighed part).</div>
   <div>Balancing needs:</div>
-  <ul id="reqlist"><li><span class="bl">•</span><span>Densities or masses <small>for every part</small></span></li><li><span class="bl">•</span><span>Spin axis</span></li><li><span class="bl">•</span><span>Rotor <small>the part (or parts) to balance; you choose the path next</small></span></li><li><span class="bl">•</span><span>Swinglink centre, Orbiting unit, Crescent space and the two Rotor CW spaces <small>for Rotor balance</small></span></li><li><span class="bl">•</span><span>Boundary <small>only for the older single-counterweight path: the counterweight must stay inside it</small></span></li><li><span class="bl">•</span><span>Drive pin <small>if the assembly has one</small></span></li></ul>
+  <ul id="reqlist"><li><span class="bl">•</span><span>A role for every body <small>a yellow ! in the parts list means something is still missing</small></span></li><li><span class="bl">•</span><span>Materials or known masses <small>for every body that has mass</small></span></li><li><span class="bl">•</span><span>Spin axis</span></li><li><span class="bl">•</span><span>Rotor group, Swinglink hub group, Orbiting scroll group <small>and the clearance spaces: Swinglink counterweight space, Rotor CW space A and B</small></span></li><li><span class="bl">•</span><span>Drive pin <small>if the assembly has one</small></span></li></ul>
   <div class="btns"><button id="reqcancel">Cancel</button><button id="reqgo" class="primary">Continue</button></div>
 </div></div>
 <script type="module" src="src/app.js"></script>

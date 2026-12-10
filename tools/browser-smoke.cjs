@@ -2,11 +2,12 @@
 // above MAX_GAP ms while importing) and finishes within TIME_LIMIT s. Needs Playwright (not a dependency):
 //   npm i --no-save playwright && npx playwright install chromium webkit
 //   python3 -m http.server 8765 &   node tools/browser-smoke.cjs [url] [file.stp ...]
-// Env: BROWSERS=chromium,webkit (or msedge: installed Microsoft Edge)  HEADED=1  MAX_GAP=1500  TIME_LIMIT=60  PLAYWRIGHT=/path/to/playwright
+// Env: BROWSERS=chromium,webkit (or msedge: installed Microsoft Edge)  HEADED=1  MAX_GAP=1500  TIME_LIMIT=60 (Firefox 240)  PLAYWRIGHT=/path/to/playwright
 const pw = require(process.env.PLAYWRIGHT || 'playwright'), path = require('path'), fs = require('fs');
 const [url = 'http://localhost:8765/', ...files0] = process.argv.slice(2);
 const dir = path.join(__dirname, '../test/fixtures'), files = files0.length ? files0 : fs.readdirSync(dir).filter(f => f.endsWith('.stp')).map(f => path.join(dir, f));
-const MAX_GAP = +(process.env.MAX_GAP || 1500), LIMIT = +(process.env.TIME_LIMIT || 60) * 1000;
+const MAX_GAP = +(process.env.MAX_GAP || 1500), LIMIT0 = process.env.TIME_LIMIT; // 0.2.0-alpha.11 (L-a10-3): Firefox gets about 240 s per import unless TIME_LIMIT is set
+const limitFor = name => +(LIMIT0 || (name === 'firefox' ? 240 : 60)) * 1000;
 (async () => {
   let fail = 0;
   for (const name of (process.env.BROWSERS || 'chromium,webkit').split(',')) {
@@ -21,7 +22,7 @@ const MAX_GAP = +(process.env.MAX_GAP || 1500), LIMIT = +(process.env.TIME_LIMIT
       await p.evaluate(() => { __hb.on = true; __hb.gap = 0; __hb.last = 0; });
       const t0 = Date.now(); await p.setInputFiles('#file', f);
       let ok = true;
-      try { await p.waitForFunction(() => / bodies ·|import failed|cancelled/.test(document.querySelector('#status').textContent), null, { timeout: LIMIT, polling: 200 }); } catch { ok = false; }
+      try { await p.waitForFunction(() => / bodies ·|import failed|cancelled/.test(document.querySelector('#status').textContent), null, { timeout: limitFor(name), polling: 200 }); } catch { ok = false; }
       const r = await Promise.race([p.evaluate(() => ({ gap: Math.round(__hb.gap), status: document.querySelector('#status').textContent, err: [...document.querySelectorAll('.card.err')].map(e => e.textContent) })),
         new Promise((_, no) => setTimeout(() => no(new Error('no response in 10 s')), 10000))]).catch(e => ({ gap: -1, status: 'page unresponsive: ' + e.message, err: [] }));
       const pass = ok && r.gap >= 0 && r.gap <= MAX_GAP && !r.err.length && !errs.length && / bodies ·/.test(r.status);

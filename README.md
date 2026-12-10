@@ -206,6 +206,10 @@ Both accept `BROWSERS=chromium,webkit,msedge` (msedge = installed Microsoft Edge
 
 ## Counterweight setup (0.2.0-alpha.1, slice 1)
 
+> 0.2.0-alpha.11 removed the older single-counterweight path described in this section and the next (the Hub /
+> Boundary roles, Check containment, the Needed counterweight readout and *Generate counterweight*). Balancing is done
+> in **Rotor balance** (see *Rotor use case* below). The text is kept as a record of how those versions worked.
+
 - **Roles** (Role column of the body list): **Hub** (one; picking another moves it), **Boundary** (one; the added
   counterweight must stay inside it, the hub is excluded from that region), **Counterweight (existing)** (any number,
   check mode) and **Ignore**. Boundary and Ignore bodies are not material in the section-2 residuals.
@@ -238,7 +242,7 @@ schema-checked on restore (`src/session-schema.js`; this includes the generator'
 summary and generated mesh, which must decode to finite in-range geometry) and data-derived text is escaped where it is shown. The page sets a
 strict Content-Security-Policy (`script-src 'self' 'wasm-unsafe-eval'`, no inline script or style).
 
-## Counterweight generator (0.2.0-alpha.3, slice 2)
+## Counterweight generator (0.2.0-alpha.3, slice 2; removed in 0.2.0-alpha.11)
 
 Section **2c · Generate counterweight** (needs one Hub and one Boundary; the drive pin and orbiting load are optional):
 1. **Axial band** — *auto* (hub axial extent next to the pin, or the full hub extent without a pin), *planar face +
@@ -298,23 +302,47 @@ block, collapsed Hub static balance / Generate / Advanced folds, and a Start Bal
 popup and an optional 5-step guided setup (rotor & counterweights, drive pin, spin axis, boundary, generate). Every
 control is still available ("Skip guide — use all controls").
 
+## Parts list and roles (0.2.0-alpha.11)
+
+- **How this works** (top of the panel, or the **?** next to *Parts*) explains the steps and every role in plain words.
+- **Roles** (the Role dropdown has three headed sections):
+  - *Groups* (each takes one or more bodies): **Rotor group**, **Driveshaft group**, **Swinglink hub group**,
+    **Orbiting scroll group**, **Existing counterweight group**.
+  - *Clearance spaces* (one body each): **Swinglink counterweight space**, **Rotor CW space A**, **Rotor CW space B**.
+  - *Other*: **Ignore**.
+  Every role has its own colour, used for the name line in the list and for the body in the 3-D view. New bodies start
+  with no role, and **Generate stays locked until every body has a role**. The Part and Boundary roles are gone; older
+  sessions still open, and bodies that had those roles come up blank (an older unticked Part becomes Ignore, as in
+  alpha.9). A generated piece saved by an older version is dropped with a note.
+- **Each entry has two lines**: the name, a status mark and the **i** button on top (tinted in the role colour);
+  the **Role** and **Material** dropdowns below; the mass estimate in the corner. The yellow **!** lists what is
+  still needed; the green **✓** means done. Ignore and clearance spaces are done once they have the role; other
+  bodies also need a material or a known mass; a group is done when all its members are.
+- **Material**: the presets, **Custom…** (a small window for the density, kg/m³ or g/cc) or **Known mass…** (kg or
+  lb; a group gets one average density on its members). Material and known-mass edits are part of Undo / Redo.
+- **Rename** and **Remove** (red trash can) are in the **i** menu (double-click a name or F2 still renames). The
+  checkbox at the top of the list shows or hides every body. **Group selected**, **Ungroup** and **Remove from group**
+  are the filled buttons above the list. Drag the handle under the list to change its height (remembered).
+- **3-D Rotate / Select** (view toolbar): in Select, drag a box to select every visible body it touches; click selects
+  one, Shift adds, Ctrl/⌘ removes. The selection is shared with the list, so a role or material can be set for all
+  selected bodies at once.
+- Wording: the piece made in the swinglink counterweight space is the **Swinglink counterweight** (readouts, notes,
+  exports). Internal ids and session keys are unchanged.
+
 ## Parts list, known mass, CG reference, Save, Undo (0.2.0-alpha.10)
 
-- **Guided setup (Start Balance)** opens on a choice. *Rotor balance* walks through Rotor + Driveshaft, Swinglink centre +
-  Orbiting unit, Crescent space + Rotor CW space A / B, the drive pin (picked as a cylindrical face; the Drive pin body
-  belongs with the Driveshaft), and the spin axis, then opens Rotor balance; no Boundary is needed. *Single
-  counterweight (older flow)* is the previous five-step guide with a Boundary. "Skip guide — use all controls" is on
-  every step.
-- **Role labels** show in full in the list ("Swinglink centre", "Crescent space", "Rotor CW space A / B").
-- In the Rotor static balance readout the "Needed counterweight" row is the older single-counterweight result (labelled
-  as such when rotor-balance roles are assigned); the rotor-balance result is in Rotor balance.
+- **Guided setup (Start Balance)** walks through the Rotor and Driveshaft groups, the Swinglink hub and Orbiting
+  scroll groups, the Swinglink counterweight space + Rotor CW space A / B, the drive pin (picked as a cylindrical face;
+  the Drive pin body belongs with the Driveshaft group), and the spin axis, then opens Rotor balance. (alpha.11: the
+  older single-counterweight guide and the Needed counterweight row were removed.) "Skip guide — use all controls" is
+  on every step.
 
 - **Organise the parts list**: drag rows to reorder (manual order); drop on a member row or the middle of a group row
-  to join that group, on an ungrouped row to leave it. Double-click a name (or F2 / Rename) to rename a body or a
-  group. "Add to group…" / "Remove from group" change one group's members; "Ungroup" dissolves it. "Remove part"
-  (Delete) takes the selected parts out of the list and the view (not hide, not Ignore).
-- **Known mass**: select one part or one whole group, type the measured mass (kg or lb), Set. A group gets one average
-  density = mass / group volume on its members.
+  to join that group, on an ungrouped row to leave it. Double-click a name (or F2 / Rename in the i menu) to rename a
+  body or a group. "Add to group…" / "Remove from group" change one group's members; "Ungroup" dissolves it. Remove
+  (the trash can in the i menu, or Delete) takes the selected parts out of the list and the view (not hide, not Ignore).
+- **Known mass** (alpha.11: Material → Known mass…): kg or lb. A group gets one average density = mass / group volume
+  on its members.
 - **CG reference**: "Pick reference point" under Calculate CG, then click an edge end, arc centre, edge mid point or
   surface point (snap filter in the 3-D view; the element a click would select is highlighted as you move). The CG
   readout is then relative to that point along model X, Y, Z. "Use WCS origin" returns to (0, 0, 0). The axis point
@@ -327,21 +355,22 @@ control is still available ("Skip guide — use all controls").
 
 For an orbiting-scroll compressor: driveshaft on the pump axis, rotor pressed on the shaft, a swinglink on the
 drive pin carrying the orbiting unit (scroll, tip seal and what rides with them).
-1. Give the roles in the parts list (a group can get a role in one go): **Rotor** (any number of bodies),
-   **Driveshaft**, **Swinglink centre** (the central portion you supply), **Orbiting unit**, and the three clearance
-   bodies **Crescent space**, **Rotor CW space A**, **Rotor CW space B** (the space each generated piece may fill).
+1. Give every body a role in the parts list (a group or a selection can get a role in one go): **Rotor group**,
+   **Driveshaft group**, **Swinglink hub group** (the central portion you supply), **Orbiting scroll group**, and the
+   three clearance spaces **Swinglink counterweight space**, **Rotor CW space A**, **Rotor CW space B** (the space each
+   generated piece may fill); anything else is **Ignore**.
 2. Rotor balance → add any **parts not in the file** as a mass (rides with the orbiting unit or the swinglink) or
-   ignore them; choose each piece's material (defaults: crescent = swinglink, counterweights = rotor).
+   ignore them; choose each piece's material (defaults: swinglink counterweight = swinglink hub, counterweights = rotor).
    Rotor CW space A and B are **one disc each**; the disc's bore is the no-go inner area and sets the inner diameter, and
    through holes in it (rivet holes) are carried into the counterweight that covers them (mass and balance count the
-   missing material). The crescent space may be any cylindrical-in-character shape (steps, flats and pockets are no-go);
+   missing material). The swinglink counterweight space may be any cylindrical-in-character shape (steps, flats and pockets are no-go);
    holes in it are optional and handled the same way.
-3. **Generate**: the crescent cancels the static imbalance of the orbiting unit + swinglink centre; counterweights A
+3. **Generate**: the swinglink counterweight cancels the static imbalance of the orbiting scroll group + swinglink hub; counterweights A
    and B then cancel the **static imbalance and the couple** of everything (two planes). A and B share inner
    diameter, outer diameter and thickness; the solver chooses where in each disc they go and their angles. They come out 180° apart
    when the load is in one axial plane and outside the two planes; their masses may differ; any other separation is
    reported. The leftover |U| and |C| are shown.
-4. **Export STEP**: finished swinglink (centre + crescent fused) and counterweights A, B as smooth solids.
+4. **Export STEP**: finished swinglink (hub + swinglink counterweight fused) and counterweights A, B as smooth solids.
 
 Check from the command line on any file with the same body names: `node tools/rotor-check.mjs file.stp --out out.stp`
 (prints the leftover static / couple from the solver and from the exported solids' exact OCC properties).

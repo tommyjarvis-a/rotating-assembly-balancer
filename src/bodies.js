@@ -210,6 +210,7 @@ export function exportAssemblyCG(cg, bodies, sels = []) {
 // Then apply holdStale as load-completion would, so a stale restore cannot become current.
 export function restoreSession(session, current) {
   const densMatch = matchBodies(Array.isArray(session.bodies) ? session.bodies : [], current); let rejected = 0, legacy = 0;
+  const pending = []; // 0.2.0-alpha.11 (L-a10-1): names are checked for uniqueness against the FINAL names, so a swap restores
   for (let si = 0; si < densMatch.map.length; si++) {
     const ci = densMatch.map[si], b = (session.bodies || [])[si];
     if (ci >= 0 && b) {
@@ -218,10 +219,17 @@ export function restoreSession(session, current) {
       // 0.2.0-alpha.9: the row checkbox only shows / hides a body. In an older session an unticked body was left out
       // of the residuals (and of check mode); an unticked Part or Counterweight (existing) becomes Ignore so the numbers stay.
       if (session.bodyVisibility !== 'display' && o.on === false && ['', 'cw'].includes(o.role ?? current[ci].role ?? '')) { o.role = 'ignore'; legacy++; }
-      if (o.name && current.some((c, k) => k !== ci && c.name === o.name)) { delete o.name; rejected++; } // 0.2.0-alpha.10: names stay unique
-      Object.assign(current[ci], o);
+      pending.push([ci, o]);
     }
   }
+  // names stay unique (alpha.10). Each saved name is tried against the names every body will have after the restore;
+  // a name that still collides is dropped (that body keeps its current name) and the check repeats until stable.
+  const fin = current.map(c => c.name); for (const [ci, o] of pending) if (o.name) fin[ci] = o.name;
+  for (let changed = true; changed;) {
+    changed = false; const count = new Map(); fin.forEach(n => count.set(n, (count.get(n) || 0) + 1));
+    for (const [ci, o] of pending) if (o.name && count.get(o.name) > 1) { delete o.name; fin[ci] = current[ci].name; rejected++; changed = true; break; }
+  }
+  for (const [ci, o] of pending) Object.assign(current[ci], o);
   const roleNotes = normalizeRoles(current);
   if (legacy) roleNotes.push(`${legacy} hidden bod${legacy > 1 ? 'ies' : 'y'} from an older session set to Ignore (the checkbox now only hides a body)`); if (rejected) roleNotes.push(`${rejected} invalid body field${rejected > 1 ? 's' : ''} ignored`);
   const j = session.assemblyCG;

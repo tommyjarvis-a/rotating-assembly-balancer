@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.2.0-alpha.11 — 2026-12-09 (alpha, branch only — not merged, tagged or deployed)
+
+Next build (work order `rab-alpha11`). Base: 0.2.0-alpha.10 (667a9e5). Balance math unchanged.
+Tests and screenshots use the made-up `test/fixtures/rotor-usecase.stp`; neither `test.stp` nor the CAD demo file is in the repo.
+- **Roles** relabelled: Rotor group, Driveshaft group, Swinglink hub group, Orbiting scroll group, Existing
+  counterweight group (each takes one or more bodies; the hover text says so), Swinglink counterweight space, Rotor CW
+  space A / B (one body each) and Ignore. The dropdown has sections Groups / Clearance spaces / Other; each role has
+  its own colour, used for the name-line tint in the list and for the body in the 3-D view. There is no Part role any
+  more: new bodies (STEP and STL) start with no role, and Generate stays locked until every body has one.
+- **Single-counterweight path removed**: the Boundary role, the guide's choice of path, the Generate counterweight
+  section, Check containment and the Needed counterweight row are gone. Rotor balance is the one way to generate.
+  Older sessions (alpha.8–10) still open; a Boundary body comes up with a blank role and a note, and an old generated
+  piece is dropped with a card.
+- **Wording**: every user-visible "crescent" is now "Swinglink counterweight" (labels, notes, cards, exports, help).
+  Internal ids (`clrc`, `cres`), session keys and the math are unchanged.
+- **Parts list, style A**: two-line entries — name line with the ! / ✓ status (hover says what is missing) and an
+  **i** button; Role and Material dropdowns below, with the mass estimate small in the corner. Material has the
+  presets plus **Custom…** (a density popup, kg/m³ or g/cc) and **Known mass…** (a kg / lb popup; on a group row it is
+  the whole group's mass). The i menu holds the details, **Rename** and a red trash can (remove part; Undo puts it
+  back). A master checkbox shows / hides every body (mixed state when some are hidden). Group buttons are filled with
+  icons. The list height can be dragged with the handle under it and is remembered (localStorage
+  `rab.partsHeight.v1`). The dropdowns draw their own box, so Safari no longer clips them. Grouped rows keep the tree guide.
+- **3-D Rotate / Select**: a toggle in the view bar. In Select mode drag a box to select the bodies in it; click
+  selects one, Shift adds, Ctrl/⌘ removes. The selection follows the list both ways, and a role or material picked on
+  one selected entry applies to all selected entries.
+- **Help**: a "How this works" panel and role hints with colour swatches (text in `src/help-text.js`, used verbatim
+  from the final help text, including the Rotor CW space A / B note).
+- **Tester Lows**: L-a10-1 a swap rename (A↔B) now survives a session reload (names are checked against the final
+  names); L-a10-2 material edits are in Undo / Redo; L-a10-3 the Firefox smokes wait about 240 s for an import.
+- **Tests**: new `test/alpha11.test.mjs` and `tools/ui-smoke-alpha11.cjs`; the older smokes got replacement checks
+  for every removed feature (none just deleted). CAD demo (read in place, not in the repo): Swinglink counterweight
+  72.285 g, CW A 19.035 g, CW B 17.236 g, separation 179.9661° — unchanged from alpha.10.
+
 ## 0.2.0-alpha.10 — 2026-12-09 (alpha, branch only — not merged, tagged or deployed)
 
 Next build (work order `rab-next-build`, approved by Steven 2026-12-09 7:45 AM ET). Base: live 0.2.0-alpha.9 (d78a59e).

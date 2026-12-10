@@ -1,9 +1,11 @@
 // 0.2.0-alpha.8 UI smoke: compact parts list (18 px rows, role + material side by side, header sort, ⓘ popover),
 // spin axis / residual summary + "all numbers" popover, Start Balance (no auto-start), requirements popup
-// (Continue / Cancel), the 5-step guide in order, "Skip guide — use all controls" on every step, boundary "region".
+// (Continue / Cancel), the guide in order, "Skip guide — use all controls" on every step. Updated for 0.2.0-alpha.11:
+// two-line entries, no density sort, the rotor-balance guide only, the single-counterweight controls removed (checked).
 // Fixture: test/fixtures/scroll-hub.stp (bodies hub, boundary, scroll, pin).
 //   python3 -m http.server 8765 &   node tools/ui-smoke-alpha8.cjs [url]      Env: BROWSERS=chromium  HEADED=1  PLAYWRIGHT=/path/to/playwright
 const pw = require(process.env.PLAYWRIGHT || 'playwright'), path = require('path');
+const VER = require('../version.json').version; // 0.2.0-alpha.11: the version under test comes from version.json
 const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirname, '../test/fixtures/scroll-hub.stp');
 (async () => {
   let fail = 0;
@@ -23,7 +25,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
     const gq = () => p.evaluate(() => document.querySelector('#guide .g-q')?.textContent || '');
     try {
       await p.goto(url);
-      check('version 0.2.0-alpha.10 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.10');
+      check('version (version.json, alpha.11: ' + VER + ') in the header', (await p.textContent('#ver')).trim() === VER);
       check('no Start Balance before import', !(await vis('#startbal')));
       await p.setInputFiles('#file', FIX);
       await p.waitForFunction(() => /bodies ·/.test(document.querySelector('#status').textContent), null, { timeout: 60000 });
@@ -46,26 +48,23 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
         await p.reload(); await load2();
       }
       check('drop zone hidden after import', !(await vis('#drop')));
-      // ---- compact list ----
-      const geo = await p.evaluate(() => { const r = document.querySelector('#bodies tbody tr'), rm = r.querySelector('.rmw'), [a, m] = rm.querySelectorAll('select'); return { h: r.getBoundingClientRect().height, dy: Math.abs(a.getBoundingClientRect().top - m.getBoundingClientRect().top), dx: m.getBoundingClientRect().left - a.getBoundingClientRect().right, cols: document.querySelectorAll('#bodies thead th').length }; });
-      // alpha.10: Role is stacked above Material (full role labels), so a row is two lines (about 38 px) instead of one (18 px)
-      check('rows compact (≤ 42 px: Role above Material, alpha.10)', geo.h <= 42 && geo.h >= 14, JSON.stringify(geo));
-      check('role above material, both full width (alpha.10; was side by side)', geo.dy >= 10 && geo.dy < 24, JSON.stringify(geo));
+      // ---- parts list (alpha.11: two-line entries — name line, then Role and Material side by side) ----
+      const geo = await p.evaluate(() => { const r = document.querySelector('#bodies tbody tr.ent'), [a, m] = r.querySelectorAll('.ml select'); return { h: r.getBoundingClientRect().height, dy: Math.abs(a.getBoundingClientRect().top - m.getBoundingClientRect().top), dx: m.getBoundingClientRect().left - a.getBoundingClientRect().right, nl: !!r.querySelector('.nl .n') }; });
+      check('entries compact (≤ 84 px: name line + Role / Material line + mass; alpha.11 look style A)', geo.h <= 84 && geo.h >= 40 && geo.nl, JSON.stringify(geo));
+      check('role and material side by side on the second line (alpha.11; alpha.10 stacked them)', geo.dy < 2 && geo.dx >= 0 && geo.dx < 16, JSON.stringify(geo));
       check('row details line not printed in the row', await p.evaluate(() => [...document.querySelectorAll('#bodies .src')].every(e => getComputedStyle(e).display === 'none')));
       const file = await names();
-      await p.click('#bodies th[data-sort="name"]');
+      await p.click('#bodies [data-sort="name"]');
       let n = await names();
       check('sort by body name (A→Z)', JSON.stringify(n) === JSON.stringify([...file].sort((a, b) => a.localeCompare(b))), n.join());
-      check('sort caption names the column', /sorted by\s*body name\s*↑/.test(await p.textContent('#sortcap')) && await p.getAttribute('#bodies th[data-sort="name"]', 'aria-sort') === 'ascending');
-      await p.click('#bodies th[data-sort="name"]'); n = await names();
+      check('sort caption names the column, the sort button is marked', /sorted by\s*body name\s*↑/.test(await p.textContent('#sortcap')) && await p.evaluate(() => document.querySelector('#bodies [data-sort="name"]').classList.contains('asc')));
+      await p.click('#bodies [data-sort="name"]'); n = await names();
       check('second click reverses (Z→A)', JSON.stringify(n) === JSON.stringify([...file].sort((a, b) => b.localeCompare(a))), n.join());
-      await p.click('#bodies th[data-sort="mass"]');
+      await p.click('#bodies [data-sort="mass"]');
       const ms = await p.evaluate(() => rab.st.order.map(i => { const b = rab.st.bodies[i]; return b.vol.m * b.rho * 1e-6; }));
       check('sort by mass (heaviest first)', ms.every((v, i) => !i || ms[i - 1] >= v - 1e-12), ms.map(v => v.toFixed(3)).join());
-      await p.click('#bodies th[data-sort="rho"]');
-      const rh = await p.evaluate(() => rab.st.order.map(i => rab.st.bodies[i].rho));
-      check('sort by density (highest first)', rh.every((v, i) => !i || rh[i - 1] >= v), rh.join());
-      await p.click('#bodies th[data-sort="role"]');
+      check('alpha.11: no density column / sort (the density box is gone); replacement: the density shows in the Material dropdown', !(await p.$('#bodies [data-sort="rho"]')) && await p.evaluate(() => /Material…|Steel|Custom/.test(document.querySelector('#bodies select[data-mat]').selectedOptions[0].textContent)));
+      await p.click('#bodies [data-sort="role"]');
       check('sort by role', /sorted by\s*role/.test(await p.textContent('#sortcap')));
       // ---- ⓘ popover ----
       const hi = await idx('hub');
@@ -90,61 +89,42 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       const r0 = await roles();
       await p.click('#startbal');
       const req = await p.evaluate(() => document.querySelector('#reqmodal').textContent);
-      check('Start Balance opens the requirements popup', await vis('#reqmodal') && /Set the masses first/.test(req) && /Densities or masses/.test(req) && /Spin axis/i.test(req) && /hub|rotor/i.test(req) && /Boundary/i.test(req) && /drive pin/i.test(req), req.replace(/\s+/g, ' ').slice(0, 200));
+      check('Start Balance opens the requirements popup (alpha.11 wording: every body needs a role; no Boundary)', await vis('#reqmodal') && /Give every body a role and a material first/.test(req) && /A role for every body/.test(req) && /known mass/i.test(req) && /Spin axis/i.test(req) && /drive pin/i.test(req) && !/Boundary/i.test(req), req.replace(/\s+/g, ' ').slice(0, 300));
       check('guide not started while the popup is open', !(await vis('#guide')));
       await p.click('#reqcancel');
       check('Cancel closes it and leaves the model as is', !(await vis('#reqmodal')) && !(await vis('#guide')) && JSON.stringify(await roles()) === JSON.stringify(r0) && (await p.textContent('#startbal')).trim() === 'Start Balance');
       await p.click('#startbal'); await p.keyboard.press('Escape');
       check('Esc closes the popup too', !(await vis('#reqmodal')) && !(await vis('#guide')));
-      // ---- guide ----
+      // ---- guide (alpha.11: the rotor-balance guide only; the 5-step single-counterweight guide was removed) ----
+      const gstep6 = () => p.evaluate(() => (document.querySelector('#guide .g-top span')?.textContent.match(/step (\d) of 6/) || [])[1] | 0);
       await p.click('#startbal'); await p.click('#reqgo'); await p.waitForTimeout(50);
-      check('Continue opens the guide on the choice of path (alpha.10)', await vis('#guide') && /Rotor balance/.test(await p.textContent('#gpath-rotor')) && /Single counterweight/.test(await p.textContent('#gpath-single')) && !(await vis('#startbal')));
-      await p.click('#gpath-single'); await p.waitForTimeout(50);
-      check('the single-counterweight path starts the guide at step 1', await vis('#guide') && await gstep() === 1 && /rotor and the counterweights/.test(await gq()) && !(await vis('#startbal')));
-      check('step 1: Skip guide link', /Skip guide — use all controls/.test(await p.textContent('#gskip')));
+      check('Continue opens the guide at step 1 of 6 (no choice of path, no single-counterweight guide)', await vis('#guide') && await gstep6() === 1 && !(await p.$('#gpath-single')) && !(await p.$('#gpath-rotor')) && !(await vis('#startbal')));
+      check('step 1: Skip guide link, no Back', /Skip guide — use all controls/.test(await p.textContent('#gskip')) && !(await p.$('#gback')));
       check('step 1: Next disabled until a rotor is chosen', await p.isDisabled('#gnext'));
       await pick('hub'); await p.click('[data-g="rotor"]');
-      await pick('scroll'); await p.click('[data-g="cw"]');
       const rr = await p.evaluate(() => rab.st.bodies.map(b => b.name + ':' + (b.role || '')).join());
-      check('step 1 sets hub and counterweight through the real role selects', /hub:hub/.test(rr) && /scroll:cw/.test(rr) && await p.evaluate(() => document.querySelector(`select[data-role="${rab.st.bodies.findIndex(b => b.name === 'hub')}"]`).value) === 'hub', rr);
-      check('step 1 chips', /hub/.test(await p.textContent('#guide .chip.hub')) && /scroll/.test(await p.textContent('#guide .chip.cw')));
+      check('step 1 sets the Rotor group through the real role selects', /hub:hub/.test(rr) && await p.evaluate(() => document.querySelector(`select[data-role="${rab.st.bodies.findIndex(b => b.name === 'hub')}"]`).value) === 'hub', rr);
+      check('step 1 chip', /hub/.test(await p.textContent('#guide .chip.hub')));
       await p.click('#gnext');
-      check('step 2 = drive pin', await gstep() === 2 && /drive pin/.test(await gq()) && await vis('#gskip') && await p.isDisabled('#gnext'));
-      await pick('pin'); await p.click('[data-g="pincg"]'); await p.waitForTimeout(50);
-      const pin = await p.evaluate(() => rab.balanceState().pin || rab.st.bal.pin || null);
-      check('step 2: "use its centre" sets a typed drive pin', !!pin && !(await p.isDisabled('#gnext')) && /pin/.test(await p.textContent('#guide .chip.pin')), JSON.stringify(pin)?.slice(0, 120));
-      await p.click('#gback'); check('Back returns to step 1', await gstep() === 1); await p.click('#gnext');
-      await p.click('#gnext');
-      check('step 3 = spin axis, Z through origin suggested', await gstep() === 3 && /spin about/.test(await gq()) && await vis('#gskip') && /suggested/.test(await p.textContent('#guide')));
-      await p.click('[data-g="ax"][data-m="preset"]');
-      await p.click('#gnext');
-      check('step 4 = boundary', await gstep() === 4 && /stay inside/.test(await gq()) && await vis('#gskip') && await p.isDisabled('#gnext'));
-      await pick('hub');
-      check('step 4: the rotor cannot be its own boundary', await p.isDisabled('[data-g="bnd"]'));
-      await pick('boundary'); await p.click('[data-g="bnd"]');
-      const bi = await idx('boundary');
-      check('boundary shows "region" (chip and list)', /region/.test(await p.textContent('#guide .chip.bnd')) && /region/.test(await p.textContent(`#bodies tr[data-row="${bi}"]`)));
-      await p.click('#gnext');
-      const sum = await p.textContent('#guide .g-sum');
-      check('step 5 = generate, summary of choices', await gstep() === 5 && /Ready to generate/.test(await gq()) && await vis('#gskip') && /hub/.test(sum) && /scroll/.test(sum) && /boundary/.test(sum) && !(await p.isDisabled('#ggen')), sum.replace(/\s+/g, ' '));
-      check('step 5 mirrors Added material and Axial band', await p.evaluate(() => document.querySelector('#gadded').value === document.querySelector('#added').value && document.querySelector('#gband').value === document.querySelector('#bandmode').value));
-      check('step order: rotor & counterweights, drive pin, spin axis, boundary, generate', /Rotor & weights.*Drive pin.*Spin axis.*Boundary.*Generate/s.test(await p.evaluate(() => [...document.querySelectorAll('#guide .g-step')].map(e => e.textContent).join('|'))));
-      await p.click('#ggen');
-      check('Generate ends the guide; button is still "Start Balance"', !(await vis('#guide')) && await vis('#startbal') && (await p.textContent('#startbal')).trim() === 'Start Balance');
-      await p.waitForFunction(() => rab.st.bodies.some(b => b.generated) || /failed|error/i.test(document.querySelector('#genmsg').textContent), null, { timeout: 180000 });
-      check('guide Generate runs the real generator', await p.evaluate(() => rab.st.bodies.some(b => b.generated)), await p.textContent('#genmsg'));
+      check('step 2 = swinglink hub & orbiting scroll', await gstep6() === 2 && /swinglink/i.test(await gq()) && await vis('#gskip'));
+      await p.click('#gback'); check('Back returns to step 1', await gstep6() === 1); await p.click('#gnext');
+      check('step order: rotor & driveshaft, swinglink & orbit, clearance spaces, drive pin, spin axis, rotor balance', /Rotor & driveshaft.*Swinglink & orbit.*Clearance spaces.*Drive pin.*Spin axis.*Rotor balance/s.test(await p.evaluate(() => [...document.querySelectorAll('#guide .g-step')].map(e => e.textContent).join('|'))), await p.evaluate(() => [...document.querySelectorAll('#guide .g-step')].map(e => e.textContent).join('|')));
+      await p.click('#gskip');
       // ---- Skip on every step ----
       const sk = [];
-      for (let s = 1; s <= 5; s++) {
+      for (let s = 1; s <= 2; s++) {
         await p.evaluate(() => document.querySelectorAll('details.fold').forEach(d => { d.open = false; }));
-        await p.click('#startbal'); await p.click('#reqgo'); await p.click('#gpath-single');
+        await p.click('#startbal'); await p.click('#reqgo');
         for (let k = 1; k < s; k++) await p.click('#gnext');
-        const at = await gstep(); await p.click('#gskip');
-        sk.push(at === s && !(await vis('#guide')) && (await p.textContent('#startbal')).trim() === 'Start Balance' && await p.evaluate(() => ['balancefold', 'generatefold', 'advanced'].every(id => document.getElementById(id).open)));
+        const at = await gstep6(); await p.click('#gskip');
+        sk.push(at === s && !(await vis('#guide')) && (await p.textContent('#startbal')).trim() === 'Start Balance' && await p.evaluate(() => ['balancefold', 'rotorfold', 'advanced'].every(id => document.getElementById(id)?.open)));
       }
-      check('Skip guide on every step ends the guide, opens all controls, button stays "Start Balance"', sk.every(Boolean), sk.join());
-      const gone = await p.evaluate(ids => ids.split(' ').filter(i => !document.getElementById(i)), 'about aboutstep added addedinfo addedrho axis axmsg balance band0 band1 bandface bandmode bandmsg bandt bandtyped bodies calcg cancel cards ccancel cgout checkout cjob cjobmsg contain containmsg copymsg copytable defrho dhat drop dx dy dz expfmt exphub exphubl expmsg file gcancel gen gencell gendef generate genexp genexport genmsg genout genremove gentol gjob gjobmsg gprog hcancel hjob hjobmsg hubmesh hubmeshmsg hubremesh job jobmsg lam load loadmass lref nxtable optout ox oy oz panel pinang pinclear pine pinmsg ptcg quality resid rpm run statout status stlunit tolk tolv tools undo ver view wc xcancel xjob xjobmsg xprog');
-      check('every alpha.7 control id still present (nothing removed)', gone.length === 0, gone.join());
+      check('Skip guide ends the guide and opens all controls (Rotor balance instead of Generate), button stays "Start Balance"', sk.every(Boolean), sk.join());
+      const REMOVED = 'aboutstep added addedinfo addedrho band0 band1 bandface bandmode bandmsg bandt bandtyped ccancel cjob cjobmsg contain containmsg expfmt exphub exphubl expmsg gcancel gen gencell gendef generate generatefold genexp genexport genmsg genout genremove gentol gjob gjobmsg gprog xcancel xjob xjobmsg xprog'.split(' ');
+      const gone = await p.evaluate(ids => ids.split(' ').filter(i => !document.getElementById(i)), 'about axis axmsg balance bodies calcg cancel cards cgout checkout copymsg copytable defrho dhat drop dx dy dz file hcancel hjob hjobmsg hubmesh hubmeshmsg hubremesh job jobmsg lam load loadmass lref nxtable optout ox oy oz panel pinang pinclear pine pinmsg ptcg quality resid rpm run statout status stlunit tolk tolv tools undo ver view wc rotgen rotexport');
+      check('every alpha.7 control id outside the removed single-counterweight path is still present', gone.length === 0, gone.join());
+      const still = await p.evaluate(ids => ids.filter(i => document.getElementById(i)), REMOVED);
+      check('alpha.11: the single-counterweight controls (added material, band, Generate, containment, generated export) are gone', still.length === 0, still.join());
       check('no CSP violations', (await p.evaluate(() => window.__csp)).length === 0, (await p.evaluate(() => window.__csp)).join());
       check('no page errors', errs.length === 0, errs.join(' | '));
     } catch (e) { check('run', false, e.message.split('\n')[0]); }

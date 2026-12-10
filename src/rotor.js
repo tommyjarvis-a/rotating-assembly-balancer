@@ -318,7 +318,7 @@ export function solveRotor(inp, { progress = () => { }, cancelled = () => false 
     p.voxels = pieceVoxels(p.G, p.s, fr); p.grid = { nr: p.G.nr, na: p.G.na, nz: p.G.nz, allowed: p.G.allowed }; delete p.G; return p; };
   const set = momAdd(M.rotor, M.shaft, M.cw, M.swing, M.orbit), Tc = crescentTarget(M.orbit.U, M.swing.U);
   out.targets = { crescent: Tc }; out.before = residual(set);
-  const cresIn = Math.max(inp.swingR, boreOf('cres')?.r || 0), cres = hyp(...Tc) > 0 ? one('cres', 'Swinglink crescent', Tc, inp.swingC, cresIn, true) : null;
+  const cresIn = Math.max(inp.swingR, boreOf('cres')?.r || 0), cres = hyp(...Tc) > 0 ? one('cres', 'Swinglink counterweight', Tc, inp.swingC, cresIn, true) : null;
   out.pieces.cres = finish(cres);
   const after = momAdd(set, cres && pieceMom(cres)), rA = boreOf('a')?.r ?? inp.extent.a?.r0 ?? 0, rB = boreOf('b')?.r ?? inp.extent.b?.r0 ?? 0;
   out.afterCrescent = residual(after);

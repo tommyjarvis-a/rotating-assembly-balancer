@@ -6,6 +6,7 @@
 // face hover highlight, the visible "Hub" wording, and the CSP. Fixture: test/fixtures/rotor-usecase.stp (made-up).
 //   python3 -m http.server 8765 &   node tools/ui-smoke-alpha10.cjs [url]   Env: BROWSERS=chromium  HEADED=1  PLAYWRIGHT=/path/to/playwright  SHOTS=dir
 const pw = require(process.env.PLAYWRIGHT || 'playwright'), path = require('path'), fs = require('fs'), os = require('os');
+const VER = require('../version.json').version; // 0.2.0-alpha.11: the version under test comes from version.json
 const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirname, '../test/fixtures/rotor-usecase.stp'), SHOTS = process.env.SHOTS || '';
 (async () => {
   let fail = 0;
@@ -26,11 +27,18 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
     const undo = () => p.click('#hundo'), redo = () => p.click('#hredo');
     const desel = async () => { await p.click('#bodies'); await p.keyboard.press('Escape'); };
     const load = async () => { await p.setInputFiles('#file', FIX); await p.waitForFunction(() => /bodies ·/.test(document.querySelector('#status').textContent), null, { timeout: 90000 }); await p.waitForTimeout(300); };
-    const drag = async (from, to, y) => { await p.locator(from).dragTo(p.locator(to), { sourcePosition: { x: 60, y: 9 }, targetPosition: { x: 60, y } }); await p.waitForTimeout(200); };
+    // alpha.11 entries are two lines (about 80 px) and the list scrolls at 460 px: for a drag, show the whole list in a tall window
+    // so that neither end has to scroll mid-drag, then put the window and list back
+    const drag = async (from, to, y) => {
+      await p.setViewportSize({ width: 1440, height: 2600 }); await p.evaluate(() => { const w = document.querySelector('.partswrap'); w.style.maxHeight = 'none'; w.style.height = 'auto'; }); await p.waitForTimeout(150);
+      await p.locator(from).dragTo(p.locator(to), { sourcePosition: { x: 60, y: 9 }, targetPosition: { x: 60, y } }); await p.waitForTimeout(200);
+      await p.evaluate(() => { const w = document.querySelector('.partswrap'); w.style.maxHeight = ''; w.style.height = ''; }); await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(100);
+    };
+    const rmPart = async n => { await p.click(`${await row(n)} .ib`); await p.click('.pop:not([hidden]) .imenu [data-act="delete"]'); await p.waitForTimeout(120); };
     const gmass = g => p.evaluate(g => rab.st.bodies.filter(b => b.group === g).reduce((a, b) => a + b.sign * b.vol.m * b.rho * 1e-6, 0), g);
     try {
       await p.goto(url);
-      check('version 0.2.0-alpha.10 in the header', (await p.textContent('#ver')).trim() === '0.2.0-alpha.10');
+      check('version (version.json, alpha.11: ' + VER + ') in the header', (await p.textContent('#ver')).trim() === VER);
       check('Save, Undo and Redo are in the header (Undo / Redo disabled at start)', await p.evaluate(() => { const s = document.querySelector('header #save'); return !!s && s.textContent.trim() === 'Save' && document.querySelector('header #hundo').disabled && document.querySelector('header #hredo').disabled; }));
       await load();
       check('fixture imported (17 bodies)', (await p.evaluate(() => rab.st.bodies.length)) === 17);
@@ -51,11 +59,11 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       let after = await names();
       check('drag a row: Tip seal moves to the top (manual order)', after[0] === 'Tip seal' && after.length === 17 && after.slice(1).join() === before.filter(n => n !== 'Tip seal').join(), after.slice(0, 3).join());
       await shot('02-drag-reorder-result.png', panel);
-      await drag(await row('Drive pin'), grp('Rotor parts'), 9);
+      await drag(await row('Drive pin'), grp('Rotor parts'), 40);
       check('drag onto the middle of the group row adds the body to the group', await p.evaluate(() => rab.st.bodies.find(b => b.name === 'Drive pin').group === 'Rotor parts'));
-      await drag(await row('Drive pin'), await row('Swinglink centre'), 15);
+      await drag(await row('Drive pin'), await row('Swinglink centre'), 60);
       check('drag a member onto an ungrouped row takes it out; the group keeps 9', await p.evaluate(() => !rab.st.bodies.find(b => b.name === 'Drive pin').group && rab.st.bodies.filter(b => b.group === 'Rotor parts').length === 9));
-      await p.click('#bodies th[data-sort="mass"]'); await p.waitForTimeout(100);
+      await p.click('#bodies [data-sort="mass"]'); await p.waitForTimeout(100);
       const sorted = await names();
       await drag(await row('Orbiting scroll'), await row(sorted[0]), 2);
       after = await names();
@@ -78,8 +86,8 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       check('a duplicate name is refused', (await idx('Orbiting scroll')) >= 0 && /already called/.test(await p.textContent('#status')));
       await p.dblclick(`${await row('Tip seal')} .n`); await p.fill('#bodies input.rn', 'nope'); await p.keyboard.press('Escape');
       check('Esc cancels a rename', (await idx('Tip seal')) >= 0 && (await idx('nope')) < 0);
-      await p.click(`${grp('Rotor parts')} .n`); await p.click('#rename'); await p.fill('#bodies input.rn', 'Rotor stack'); await p.keyboard.press('Enter');
-      check('group renamed with the Rename button (members follow)', await p.evaluate(() => rab.st.bodies.filter(b => b.group === 'Rotor stack').length === 9 && !rab.st.bodies.some(b => b.group === 'Rotor parts')));
+      await p.click(`${grp('Rotor parts')} .ib`); await p.click('.pop:not([hidden]) .imenu [data-act="grename"]'); await p.waitForTimeout(80); await p.fill('#bodies input.rn', 'Rotor stack'); await p.keyboard.press('Enter');
+      check('group renamed from its i menu (Rename; alpha.11 replacement for the Rename button; members follow)', await p.evaluate(() => rab.st.bodies.filter(b => b.group === 'Rotor stack').length === 9 && !rab.st.bodies.some(b => b.group === 'Rotor parts')));
       // ---- add to / remove from an existing group ----
       await p.click(`${await row('Drive pin')} .n`); await p.selectOption('#grpto', 'Rotor stack');
       check('Add to group adds the selected body; the group grows to 10', await p.evaluate(() => rab.st.bodies.filter(b => b.group === 'Rotor stack').length === 10 && rab.st.bodies.find(b => b.name === 'Drive pin').group === 'Rotor stack'));
@@ -93,7 +101,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       await redo(); check('Redo group rename', await p.evaluate(() => rab.st.bodies.filter(b => b.group === 'Rotor stack').length === 9));
       // ---- remove a part ----
       const uBefore = await p.textContent('#sumU');
-      await p.click(`${await row('Tip seal')} .n`); await shot('06a-remove-part-selected.png', panel); await p.click('#rmpart');
+      await p.click(`${await row('Tip seal')} .n`); await shot('06a-remove-part-selected.png', panel); await rmPart('Tip seal');
       check('Remove part: out of the list and the view (16 bodies, 16 meshes)', await p.evaluate(() => rab.st.bodies.length === 16 && !rab.st.bodies.some(b => b.name === 'Tip seal') && rab.view.highlighted().length === 16 && !document.querySelector('#bodies').textContent.includes('Tip seal')));
       check('removing a part changes the residuals (not the same as hiding)', (await p.textContent('#sumU')) !== uBefore);
       await shot('06b-remove-part-done.png', panel);
@@ -105,14 +113,14 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       await undo(); await undo();
       check('Undo ×2: both parts back', (await p.evaluate(() => rab.st.bodies.length)) === 17);
       // ---- known mass ----
-      await p.click(`${grp('Rotor stack')} .n`);
-      check('known-mass bar targets the whole selected group', /group Rotor stack/.test(await p.textContent('#kmfor')));
-      await p.fill('#kmval', '0.32'); await p.selectOption('#kmunit', 'kg'); await p.click('#kmset');
+      await p.selectOption(`${grp('Rotor stack')} select[data-gmat]`, 'known-edit');
+      check('group Material → Known mass… opens the kg / lb popup for the whole group (replaces the known-mass bar)', await p.evaluate(() => { const m = document.querySelector('#matpop'); return !m.hidden && /Known mass/.test(m.textContent); }));
+      await p.fill('#mpval', '0.32'); await p.selectOption('#mpunit', 'kg'); await p.click('#mpok'); await p.waitForTimeout(80);
       const gm = await p.evaluate(() => { const m = rab.st.bodies.filter(b => b.group === 'Rotor stack'); return { mass: m.reduce((a, b) => a + b.sign * b.vol.m * b.rho * 1e-6, 0), rho: [...new Set(m.map(b => b.rho))], src: [...new Set(m.map(b => b.src))] }; });
       check('group known mass 0.32 kg → one average density on the members, group mass 320 g', Math.abs(gm.mass - 320) < 1e-6 && gm.rho.length === 1 && gm.src.join() === 'known mass', JSON.stringify(gm));
       check('group row shows the known mass', /0\.32 kg/.test(await p.textContent(grp('Rotor stack'))));
       await shot('07-known-mass-group.png', panel);
-      await p.click(`${await row('Driveshaft')} .n`); await p.fill('#kmval', '0.25'); await p.selectOption('#kmunit', 'lb'); await p.click('#kmset');
+      await p.selectOption(`${await row('Driveshaft')} select[data-mat]`, 'known-edit'); await p.fill('#mpval', '0.25'); await p.selectOption('#mpunit', 'lb'); await p.click('#mpok'); await p.waitForTimeout(80);
       check('part known mass 0.25 lb = 113.398 g', await p.evaluate(() => { const b = rab.st.bodies.find(x => x.name === 'Driveshaft'); return Math.abs(b.sign * b.vol.m * b.rho * 1e-6 - 0.25 * 453.59237) < 1e-6 && b.src === 'known mass'; }));
       await undo(); check('Undo known mass (part): density back', await p.evaluate(() => rab.st.bodies.find(x => x.name === 'Driveshaft').rho === 7850));
       await redo();
@@ -123,7 +131,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       await p.click(`${grp('Rotor stack')} .n`); await p.click('#calcg');
       const cg0 = await p.evaluate(() => rab.st.cg.c);
       // only the Rotor core visible, seen from the top (hidden bodies are not picked)
-      await p.click('#hideall'); await p.check(`${await row('Rotor core')} input[data-on]`);
+      await p.uncheck('#visall'); await p.check(`${await row('Rotor core')} input[data-on]`);
       await p.evaluate(() => rab.view.preset('top')); await p.waitForTimeout(200);
       await p.click('[data-pick="cgref"]');
       check('snap filter shows while picking a point (end point, arc centre, mid point, surface point)', await p.evaluate(() => !document.querySelector('#snapbar').hidden && ['end', 'arc', 'mid', 'surface'].every(k => document.querySelector(`#snapbar [data-snap="${k}"]`)?.checked)));
@@ -182,12 +190,12 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       await p.click('[data-pick="cyl"]'); if (hovered) { await p.mouse.move(hovered.x, hovered.y + 3); await p.waitForTimeout(150); }
       check('face picks highlight the B-rep face under the pointer', await p.evaluate(() => rab.view.snapState().face));
       await shot('12-face-hover-highlight.png');
-      await p.keyboard.press('Escape'); await p.click('#unhideall');
+      await p.keyboard.press('Escape'); await p.check('#visall');
       check('Esc stops picking and clears the hover marks', await p.evaluate(() => !rab.st.pick && !rab.view.snapState().mark && !rab.view.snapState().face && document.querySelector('#snapbar').hidden));
       // ---- Save ----
-      await p.click(`${await row('Tip seal')} .n`); await p.click('#rmpart');
+      await rmPart('Tip seal');
       await p.click(`${grp('Rotor stack')} .n`); await p.click('[data-pick="cgref"]');
-      if (hovered) { await p.click('#hideall'); await p.check(`${await row('Rotor core')} input[data-on]`); await p.mouse.move(hovered.x, hovered.y); await p.waitForTimeout(150); await p.mouse.click(hovered.x, hovered.y); await p.waitForTimeout(150); await p.click('#unhideall'); }
+      if (hovered) { await p.uncheck('#visall'); await p.check(`${await row('Rotor core')} input[data-on]`); await p.mouse.move(hovered.x, hovered.y); await p.waitForTimeout(150); await p.mouse.click(hovered.x, hovered.y); await p.waitForTimeout(150); await p.check('#visall'); }
       await drag(await row('Orbiting scroll'), await row('Driveshaft'), 2);
       const orderSaved = await names();
       await shot('13-header-save-undo-redo.png', { x: 0, y: 0, width: 760, height: 38 });
@@ -195,7 +203,7 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       const [sd] = await Promise.all([p.waitForEvent('download'), p.click('#save')]);
       const sess = JSON.parse(fs.readFileSync(await sd.path(), 'utf8'));
       const ren = sess.bodies.find(x => x.name === 'Swing link hub (renamed)');
-      check('Save writes the session: version, renamed body with its import name, groups, known masses', sess.version === '0.2.0-alpha.10' && ren?.orig === 'Swinglink centre' && sess.bodies.filter(x => x.group === 'Rotor stack').length === 9 && sess.list.groups['Rotor stack'].known.value === 0.32 && sess.bodies.find(x => x.name === 'Driveshaft').known.unit === 'lb', JSON.stringify(sess.list?.groups));
+      check('Save writes the session: version, renamed body with its import name, groups, known masses', sess.version === VER && ren?.orig === 'Swinglink centre' && sess.bodies.filter(x => x.group === 'Rotor stack').length === 9 && sess.list.groups['Rotor stack'].known.value === 0.32 && sess.bodies.find(x => x.name === 'Driveshaft').known.unit === 'lb', JSON.stringify(sess.list?.groups));
       check('Save writes the list order, the removed part and the CG reference', sess.list.order.length === 16 && sess.bodies[sess.list.order[0]].name === 'Orbiting scroll' && sess.list.removed.length === 1 && sess.list.removed[0].name === 'Tip seal' && (!hovered || sess.cgRef?.kind === 'arc'), JSON.stringify({ o: sess.list.order.slice(0, 3), r: sess.list.removed.map(x => x.name), c: sess.cgRef }));
       const sp = path.join(os.tmpdir(), 'rab-a10-session.json'); fs.writeFileSync(sp, JSON.stringify(sess));
       await p.reload(); await load();
@@ -220,61 +228,64 @@ const url = process.argv[2] || 'http://localhost:8765/', FIX = path.join(__dirna
       const rolesNow = () => p.evaluate(() => rab.st.bodies.map(b => b.name + ':' + (b.role || '')).filter(x => !/:$/.test(x)).join());
       await p.click('#bodies tr[data-row="3"] .n'); // an unrelated body is selected when Start Balance is pressed
       await p.click('#startbal'); await p.click('#reqgo'); await p.waitForTimeout(100);
-      check('guide opens on a choice of path with nothing selected (no unrelated body)', await p.evaluate(() => rab.st.sel === -1 && !rab.st.sels.length && !document.querySelector('#bodies tr.sel, #bodies tr.selected')) && /What do you want to balance/.test(await guideText()) && await vis('#gpath-rotor') && await vis('#gpath-single') && await vis('#gskip') && !(await vis('#gnext')));
-      await shot('14a-guide-choose-path.png', panel);
-      await p.click('#gpath-rotor'); await p.waitForTimeout(100);
-      check('rotor-balance guide step 1: Rotor + Driveshaft; "Set as rotor" is primary, no "Add as counterweight"', /step 1 of 6/.test(await guideText()) && /Which parts are the rotor and the driveshaft/.test(await guideText()) && await p.evaluate(() => document.querySelector('[data-g="rotor"]').classList.contains('primary') && !document.querySelector('[data-g="cw"]')));
+      // alpha.11: no choice of path any more (the single-counterweight guide was removed); replacement: it opens on step 1 of 6
+      check('guide opens on step 1 of 6 (no choice of path) with nothing selected (no unrelated body)', await p.evaluate(() => rab.st.sel === -1 && !rab.st.sels.length && !document.querySelector('#bodies tr.sel, #bodies tr.selected')) && /step 1 of 6/.test(await guideText()) && !(await p.$('#gpath-rotor')) && !(await p.$('#gpath-single')) && await vis('#gskip'));
+      await shot('14a-guide-step1.png', panel);
+      check('rotor-balance guide step 1: Rotor group + Driveshaft group; "Set as rotor group" is primary, no "Add as counterweight"', /Which parts are the rotor group and the driveshaft group/.test(await guideText()) && await p.evaluate(() => document.querySelector('[data-g="rotor"]').classList.contains('primary') && !document.querySelector('[data-g="cw"]')));
       await gsel('Rotor core'); await p.click('[data-g="rotor"]'); await gsel('Drive pin'); await p.click('[data-g="role"][data-r="shaft"]');
-      check('step 1 assigns Rotor and Driveshaft through the real role selects', /Rotor core:hub/.test(await rolesNow()) && /Drive pin:shaft/.test(await rolesNow()), await rolesNow());
+      check('step 1 assigns Rotor group and Driveshaft group through the real role selects', /Rotor core:hub/.test(await rolesNow()) && /Drive pin:shaft/.test(await rolesNow()), await rolesNow());
       await shot('14b-guide-rotor-balance-step1.png', panel);
       await p.click('#gnext');
-      check('step 2: Swinglink centre and Orbiting unit are needed', /step 2 of 6/.test(await guideText()) && await p.isDisabled('#gnext') && /Add as swinglink centre/.test(await guideText()));
+      check('step 2: Swinglink hub group and Orbiting scroll group are needed', /step 2 of 6/.test(await guideText()) && await p.isDisabled('#gnext') && /Add to swinglink hub group/.test(await guideText()));
       await gsel('Swinglink centre'); await p.click('[data-g="role"][data-r="swing"]'); await gsel('Orbiting scroll'); await p.click('[data-g="role"][data-r="orbit"]');
-      check('step 2 assigns Swinglink centre and Orbiting unit; Next enabled', /Swinglink centre:swing/.test(await rolesNow()) && /Orbiting scroll:orbit/.test(await rolesNow()) && !(await p.isDisabled('#gnext')));
+      check('step 2 assigns Swinglink hub group and Orbiting scroll group; Next enabled', /Swinglink centre:swing/.test(await rolesNow()) && /Orbiting scroll:orbit/.test(await rolesNow()) && !(await p.isDisabled('#gnext')));
       await p.click('#gnext');
       check('step 3: clearance spaces need exactly one body each (disabled with nothing selected)', /step 3 of 6/.test(await guideText()) && await p.isDisabled('[data-g="role"][data-r="clrc"]') && await p.isDisabled('#gnext'));
       await gsel('Rivet 1'); await p.click('[data-g="role"][data-r="clrc"]'); await gsel('Rivet 2'); await p.click('[data-g="role"][data-r="clra"]'); await gsel('Rivet 3'); await p.click('[data-g="role"][data-r="clrb"]');
-      check('step 3 sets Crescent space, Rotor CW space A and B (one body each)', /Rivet 1:clrc/.test(await rolesNow()) && /Rivet 2:clra/.test(await rolesNow()) && /Rivet 3:clrb/.test(await rolesNow()) && !(await p.isDisabled('#gnext')));
+      check('step 3 sets Swinglink counterweight space, Rotor CW space A and B (one body each)', /Rivet 1:clrc/.test(await rolesNow()) && /Rivet 2:clra/.test(await rolesNow()) && /Rivet 3:clrb/.test(await rolesNow()) && !(await p.isDisabled('#gnext')));
       await shot('14c-guide-rotor-cw-spaces.png', panel);
       await p.click('#gnext');
       const pinTxt = await guideText();
-      check('step 4 drive pin: picked as a cylindrical face; the Drive pin body belongs with the Driveshaft; no pin role', /step 4 of 6/.test(pinTxt) && /cylindrical face/.test(pinTxt) && /Drive pin body itself belongs with the Driveshaft/.test(pinTxt) && /no separate drive-pin role/.test(pinTxt));
+      check('step 4 drive pin: picked as a cylindrical face; the Drive pin body belongs in the Driveshaft group; no pin role', /step 4 of 6/.test(pinTxt) && /cylindrical face/.test(pinTxt) && /Drive pin body itself belongs in the Driveshaft group/.test(pinTxt) && /no separate drive-pin role/.test(pinTxt));
       await p.click('[data-g="pinnone"]'); await p.click('#gnext');
       check('step 5 spin axis', /step 5 of 6/.test(await guideText()) && /spin about/.test(await guideText()));
       await p.click('[data-g="ax"][data-m="preset"]'); await p.click('#gnext');
       const rs = await guideText();
-      check('step 6: summary of the rotor-balance roles, no Boundary asked for, button opens Rotor balance', /step 6 of 6/.test(rs) && /Swinglink centre/.test(rs) && /Rotor CW space A/.test(rs) && !/Boundary/.test(await p.textContent('#guide .g-sum')) && /Open Rotor balance/.test(rs) && !(await p.isDisabled('#gnext')));
+      check('step 6: summary of the rotor-balance roles (new labels), no Boundary asked for, button opens Rotor balance', /step 6 of 6/.test(rs) && /Swinglink hub group/.test(rs) && /Rotor CW space A/.test(rs) && /Every body has a role/.test(rs) && !/Boundary/.test(await p.textContent('#guide .g-sum')) && /Open Rotor balance/.test(rs) && !(await p.isDisabled('#gnext')));
       await p.click('#gnext');
       check('"Open Rotor balance" ends the guide and opens the Rotor balance section', !(await vis('#guide')) && await p.evaluate(() => document.getElementById('rotorfold').open));
-      // the older single-counterweight path is still there, with "Set as rotor" primary
-      await p.click('#startbal'); await p.click('#reqgo'); await p.click('#gpath-single'); await p.waitForTimeout(100);
-      check('single path: step 1 of 5, "Set as rotor" primary, "Add as counterweight" plain, skip link', /step 1 of 5/.test(await guideText()) && await p.evaluate(() => document.querySelector('[data-g="rotor"]').classList.contains('primary') && !document.querySelector('[data-g="cw"]').classList.contains('primary')) && await vis('#gskip'));
-      await p.click('#gback'); check('Back from step 1 returns to the choice of path', /choose a path/.test(await guideText()));
-      await p.click('#gskip'); check('Skip guide works from the chooser', !(await vis('#guide')));
-      // role dropdown: every label shown in full, both open and closed
+      // alpha.11 replacement for the single-counterweight path check: it is gone, and Skip from step 1 ends the guide
+      await p.click('#startbal'); await p.click('#reqgo'); await p.waitForTimeout(100);
+      check('no single-counterweight path: restarting opens step 1 of 6 again, with no Back', /step 1 of 6/.test(await guideText()) && !(await p.$('#gpath-single')) && !(await p.$('#gback')));
+      await p.click('#gskip'); check('Skip guide works from step 1', !(await vis('#guide')));
+      // role dropdown: every alpha.11 label present, in sections, and the chosen label shown in full in the closed select
       const lab = await p.evaluate(() => {
-        const sel = document.querySelector('#bodies select[data-role]'), cv = document.createElement('canvas').getContext('2d'), cs = getComputedStyle(sel); cv.font = `${cs.fontSize} ${cs.fontFamily}`;
-        const opts = [...sel.options].map(o => o.textContent), w = sel.getBoundingClientRect().width;
-        const need = Math.max(...opts.map(o => cv.measureText(o).width));
-        return { opts, w, need, full: ['Swinglink centre', 'Crescent space', 'Rotor CW space A', 'Rotor CW space B', 'Counterweight (existing)'].every(x => opts.includes(x)) };
+        const sel = document.querySelector('#bodies select[data-role]');
+        return { opts: [...sel.options].map(o => o.textContent), groups: [...sel.querySelectorAll('optgroup')].map(g => g.label) };
       });
-      check('role dropdown has the full labels and the select is wide enough for the longest (no cut-off)', lab.full && lab.w >= lab.need + 18 && !lab.opts.includes('CW space A'), JSON.stringify({ w: lab.w, need: lab.need }));
-      check('a body with the Swinglink centre / Rotor CW space role shows the full label in the closed select', await p.evaluate(() => { const t = i => document.querySelector(`select[data-role="${i}"]`); const names = rab.st.bodies.map(b => b.name); const g = n => t(names.indexOf(n)); const sel = n => g(n).selectedOptions[0].textContent; return sel('Swinglink centre') === 'Swinglink centre' && sel('Rivet 1') === 'Crescent space' && sel('Rivet 2') === 'Rotor CW space A' && sel('Rivet 3') === 'Rotor CW space B'; }));
+      const want = ['Rotor group', 'Driveshaft group', 'Swinglink hub group', 'Orbiting scroll group', 'Existing counterweight group', 'Swinglink counterweight space', 'Rotor CW space A', 'Rotor CW space B', 'Ignore'];
+      check('role dropdown has the full alpha.11 labels in the Groups / Clearance spaces / Other sections', want.every(x => lab.opts.includes(x)) && lab.groups.join() === 'Groups,Clearance spaces,Other' && !lab.opts.includes('Part') && !lab.opts.includes('Boundary'), JSON.stringify(lab));
+      const closed = await p.evaluate(() => {
+        const names = rab.st.bodies.map(b => b.name), cv = document.createElement('canvas').getContext('2d');
+        return ['Swinglink centre', 'Rivet 2', 'Rivet 3', 'Orbiting scroll'].map(n => { const s = document.querySelector(`select[data-role="${names.indexOf(n)}"]`), cs = getComputedStyle(s); cv.font = `${cs.fontSize} ${cs.fontFamily}`; const t = s.selectedOptions[0].textContent; return { n, t, need: cv.measureText(t).width, room: s.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) }; });
+      });
+      check('the closed role select shows Swinglink hub group / Rotor CW space A / B / Orbiting scroll group in full (no cut-off)', closed.every(c => c.need <= c.room + 0.5) && closed.map(c => c.t).join() === 'Swinglink hub group,Rotor CW space A,Rotor CW space B,Orbiting scroll group', JSON.stringify(closed));
       // Rotor static balance readout
       await p.evaluate(() => { document.getElementById('balancefold').open = true; });
-      await p.click('#unhideall'); await p.waitForTimeout(200);
+      await p.check('#visall'); await p.waitForTimeout(200);
       const so = await p.evaluate(() => document.querySelector('#statout').innerText.replace(/\s+/g, ' '));
       check('static readout shows the rotor once (no "Rotor Rotor")', !/Rotor Rotor/i.test(so) && /Rotor core/.test(so), so.slice(0, 120));
       await p.evaluate(() => { const i = rab.st.bodies.findIndex(b => b.name === 'Rivet 4'), s = document.querySelector(`select[data-role="${i}"]`); s.value = 'hub'; s.dispatchEvent(new Event('change', { bubbles: true })); });
       await p.waitForTimeout(200);
       const so1 = await p.evaluate(() => document.querySelector('#statout').innerText.replace(/\s+/g, ' '));
-      check('a several-body rotor shows once as "Rotor (2 bodies)" (not "Rotor Rotor (2 bodies)")', /Rotor \(2 bodies\)/.test(so1) && !/Rotor Rotor/.test(so1), so1.slice(0, 120));
-      check('with rotor-balance roles, "Needed counterweight" says it is the older single-counterweight result and points to Rotor balance (row kept)', /Needed counterweight \(older single-counterweight result\)/.test(so) && /in Rotor balance/.test(so));
+      check('a several-body rotor group shows once with "(2 bodies)" (no doubled "Rotor")', /\(2 bodies\)/.test(so1) && !/Rotor Rotor|Rotor group Rotor/.test(so1), so1.slice(0, 120));
+      // alpha.11: the Needed counterweight row was removed with the single-counterweight path; replacement: it is absent
+      check('no "Needed counterweight" row in the static readout (removed in alpha.11)', !/Needed counterweight/.test(so) && !/older single-counterweight/.test(so));
       await shot('15-rotor-static-balance-readout.png', '#balancefold');
-      await p.evaluate(() => { rab.st.bodies.forEach((b, i) => { const s = document.querySelector(`select[data-role="${i}"]`); if (['shaft', 'swing', 'orbit', 'clrc', 'clra', 'clrb'].includes(b.role)) { s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); } }); });
+      await p.evaluate(() => { rab.st.bodies.forEach((b, i) => { const s = document.querySelector(`select[data-role="${i}"]`); if (['shaft', 'swing', 'orbit', 'clrc', 'clra', 'clrb'].includes(b.role)) { s.value = 'ignore'; s.dispatchEvent(new Event('change', { bubbles: true })); } }); });
       await p.waitForTimeout(200);
       const so2 = await p.evaluate(() => document.querySelector('#statout').innerText.replace(/\s+/g, ' '));
-      check('without rotor-balance roles the row keeps its plain "Needed counterweight" label', /Needed counterweight/.test(so2) && !/older single-counterweight/.test(so2) && !/Rotor Rotor/.test(so2), so2.slice(0, 160));
+      check('without the other rotor-balance roles the readout still has no Needed counterweight and no doubled "Rotor"', !/Needed counterweight/.test(so2) && !/Rotor Rotor/.test(so2) && /Rotor/.test(so2), so2.slice(0, 160));
       check('no visible "Hub" left in the page text', await p.evaluate(() => !/\bHub\b/.test(document.body.innerText)));
       check('no page errors', !errs.length, errs.join(' | '));
       check('no CSP violations', !(await p.evaluate(() => window.__csp.length)), JSON.stringify(await p.evaluate(() => window.__csp)));
