@@ -32,6 +32,11 @@ Tests and screenshots use the made-up `test/fixtures/rotor-usecase.stp`; neither
 - **Tests**: new `test/alpha11.test.mjs` and `tools/ui-smoke-alpha11.cjs`; the older smokes got replacement checks
   for every removed feature (none just deleted). CAD demo (read in place, not in the repo): Swinglink counterweight
   72.285 g, CW A 19.035 g, CW B 17.236 g, separation 179.9661° — unchanged from alpha.10.
+- **Known issues (fixed in alpha.12)**:
+  - At narrow windows with the default panel width, long Role and Material names are cut off with "…"; dragging the
+    panel wider shows them in full.
+  - The 3-D view bar's Select button reads "Se" on windows up to 1280 px wide.
+  - Two older Firefox smoke tests still wait 90 s for an import.
 
 ## 0.2.0-alpha.10 — 2026-12-09 (alpha, branch only — not merged, tagged or deployed)
 
